@@ -1684,8 +1684,42 @@ export async function exportExpensesToExcel(
 
   const totalOverallUSD = totalIranUSD + totalIraqUSD;
 
+  const expenseColumnWidths = [
+    { width: 10 }, // A: ڕیزبەندی
+    { width: 24 }, // B: ناونیشانی خەرجی
+    { width: 16 }, // C: بڕ بە دۆلار ($ USD)
+    { width: 18 }, // D: بڕ بە دراو
+    { width: 18 }, // E: نرخی گۆڕینەوە / سەرف
+    { width: 14 }, // F: بەروار
+    { width: 16 }, // G: دراوە لەلایەن
+    { width: 24 }, // H: تێبینی و پسوولە
+  ];
+
+  // Configure Landscape A4 Fit-to-1-Page print setup & optimized columns for a worksheet
+  const applyExpensesPageSetup = (sheet: ExcelJS.Worksheet) => {
+    sheet.columns = expenseColumnWidths.map((col) => ({ ...col }));
+    sheet.views = [{ rightToLeft: true }];
+    sheet.pageSetup = {
+      orientation: 'landscape',
+      paperSize: 9, // A4
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: sheet.rowCount > 40 ? 0 : 1,
+      horizontalCentered: true,
+      margins: {
+        left: 0.25,
+        right: 0.25,
+        top: 0.3,
+        bottom: 0.3,
+        header: 0.2,
+        footer: 0.2,
+      },
+      printArea: `A1:H${Math.max(1, sheet.rowCount)}`,
+    };
+  };
+
   // ---------------------------------------------------------
-  // MAIN SHEET: BOTH TABLES (TWO DISTINCT TABLES ON ONE SHEET)
+  // MAIN SHEET: BOTH TABLES (VERTICAL STACK WITHIN A–H ON 1 PAGE)
   // ---------------------------------------------------------
   const ws = workbook.addWorksheet('خەرجییەکان (دوو خشتە)', {
     views: [{ rightToLeft: true }],
@@ -1694,11 +1728,11 @@ export async function exportExpensesToExcel(
   // Main Page Header
   const titleRow = ws.addRow([`تۆماری خەرجییەکانی ئێران و عێراق - ${transactionName}`]);
   ws.mergeCells('A1:H1');
-  titleRow.height = 34;
+  titleRow.height = 32;
   const titleCell = ws.getCell('A1');
   titleCell.font = { name: 'Calibri', bold: true, size: 14, color: { argb: 'FFFFFFFF' } };
   titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
-  titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+  titleCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
 
   // Subtitle info
   const infoRow = ws.addRow([
@@ -1709,7 +1743,7 @@ export async function exportExpensesToExcel(
   const infoCell = ws.getCell('A2');
   infoCell.font = { name: 'Calibri', size: 10, color: { argb: 'FF64748B' } };
   infoCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
-  infoCell.alignment = { horizontal: 'center', vertical: 'middle' };
+  infoCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
 
   ws.addRow([]); // Blank row
 
@@ -1731,7 +1765,7 @@ export async function exportExpensesToExcel(
     const secCell = sheet.getCell(`A${startRowIdx}`);
     secCell.font = { name: 'Calibri', bold: true, size: 11, color: { argb: 'FFFFFFFF' } };
     secCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bannerColor } };
-    secCell.alignment = { horizontal: 'right', vertical: 'middle' };
+    secCell.alignment = { horizontal: 'right', vertical: 'middle', wrapText: true };
 
     // Headers
     const headers = [
@@ -1739,18 +1773,19 @@ export async function exportExpensesToExcel(
       'ناونیشانی خەرجی',
       'بڕ بە دۆلار ($ USD)',
       `بڕ بە دراو (${localCurrencyName})`,
-      `نرخی گۆڕینەوە / صەرف`,
+      'نرخی گۆڕینەوە / سەرف',
       'بەروار',
       'دراوە لەلایەن',
       'تێبینی و پسوولە',
     ];
     const headRow = sheet.addRow(headers);
-    headRow.height = 24;
+    headRow.height = 30;
     headRow.font = { name: 'Calibri', bold: true, size: 10, color: { argb: 'FFFFFFFF' } };
     headRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
-    headRow.alignment = { horizontal: 'center', vertical: 'middle' };
     for (let c = 1; c <= headers.length; c++) {
-      headRow.getCell(c).border = thinBorder;
+      const cell = headRow.getCell(c);
+      cell.border = thinBorder;
+      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     }
 
     if (tableExpenses.length === 0) {
@@ -1759,7 +1794,7 @@ export async function exportExpensesToExcel(
       sheet.mergeCells(`A${emptyRowIdx}:H${emptyRowIdx}`);
       emptyRow.height = 24;
       const emptyCell = sheet.getCell(`A${emptyRowIdx}`);
-      emptyCell.alignment = { horizontal: 'center', vertical: 'middle' };
+      emptyCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
       emptyCell.font = { name: 'Calibri', italic: true, size: 10, color: { argb: 'FF94A3B8' } };
       for (let c = 1; c <= headers.length; c++) {
         emptyRow.getCell(c).border = thinBorder;
@@ -1786,7 +1821,7 @@ export async function exportExpensesToExcel(
           payer,
           item.notes || '',
         ]);
-        row.height = 22;
+        row.height = 24;
         row.font = { name: 'Calibri', size: 10 };
 
         if (idx % 2 === 1) {
@@ -1797,18 +1832,21 @@ export async function exportExpensesToExcel(
           const cell = row.getCell(c);
           cell.border = thinBorder;
           if ([1, 3, 4, 5, 6, 7].includes(c)) {
-            cell.alignment = { horizontal: 'center', vertical: 'middle' };
+            cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
           } else {
-            cell.alignment = { horizontal: 'right', vertical: 'middle' };
+            cell.alignment = { horizontal: 'right', vertical: 'middle', wrapText: true };
           }
         }
+        row.getCell(3).numFmt = '$#,##0.##';
+        if (local > 0) row.getCell(4).numFmt = '#,##0';
+        if (rate > 0) row.getCell(5).numFmt = '#,##0.##';
       });
     }
 
-    // Subtotal Row
+    // Subtotal Row (Merge A:B so summary label has ample width and never clips)
     const totalRow = sheet.addRow([
-      'کۆی گشتی ئەم لقە',
-      `${tableExpenses.length} خەرجی تۆمارکراو`,
+      `کۆی گشتی ئەم لقە (${tableExpenses.length} خەرجی تۆمارکراو)`,
+      '',
       subtotalUSD,
       subtotalLocal > 0 ? subtotalLocal : '—',
       '—',
@@ -1816,18 +1854,22 @@ export async function exportExpensesToExcel(
       '—',
       '',
     ]);
-    totalRow.height = 26;
+    const totalRowIdx = sheet.rowCount;
+    sheet.mergeCells(`A${totalRowIdx}:B${totalRowIdx}`);
+    totalRow.height = 30;
     totalRow.font = { name: 'Calibri', bold: true, size: 10.5, color: { argb: 'FF0F172A' } };
     totalRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } }; // Light amber
     for (let c = 1; c <= headers.length; c++) {
       const cell = totalRow.getCell(c);
       cell.border = thinBorder;
-      if ([1, 3, 4, 5, 6, 7].includes(c)) {
-        cell.alignment = { horizontal: 'center', vertical: 'middle' };
+      if ([3, 4, 5, 6, 7].includes(c)) {
+        cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
       } else {
-        cell.alignment = { horizontal: 'right', vertical: 'middle' };
+        cell.alignment = { horizontal: 'right', vertical: 'middle', wrapText: true };
       }
     }
+    totalRow.getCell(3).numFmt = '$#,##0.##';
+    if (subtotalLocal > 0) totalRow.getCell(4).numFmt = '#,##0';
   };
 
   // 1. RENDER IRAN TABLE
@@ -1841,8 +1883,7 @@ export async function exportExpensesToExcel(
     totalIranLocal
   );
 
-  ws.addRow([]); // Blank line separator
-  ws.addRow([]); // Blank line separator
+  ws.addRow([]); // Compact single blank separator between tables
 
   // 2. RENDER IRAQ TABLE
   renderExpenseTable(
@@ -1857,10 +1898,10 @@ export async function exportExpensesToExcel(
 
   ws.addRow([]); // Blank line separator
 
-  // GRAND TOTAL CARD (Combined)
+  // GRAND TOTAL CARD (Combined) - Merge A:B so label never clips
   const grandTotalRow = ws.addRow([
     'کۆی گشتی هەردوو لق (ئێران + عێراق)',
-    'سەرجەم خەرجییەکان',
+    '',
     totalOverallUSD,
     '—',
     '—',
@@ -1868,30 +1909,23 @@ export async function exportExpensesToExcel(
     '—',
     `ئێران: $${totalIranUSD.toLocaleString()} | عێراق: $${totalIraqUSD.toLocaleString()}`,
   ]);
-  grandTotalRow.height = 30;
-  grandTotalRow.font = { name: 'Calibri', bold: true, size: 12, color: { argb: 'FF065F46' } };
+  const grandTotalRowIdx = ws.rowCount;
+  ws.mergeCells(`A${grandTotalRowIdx}:B${grandTotalRowIdx}`);
+  grandTotalRow.height = 34;
+  grandTotalRow.font = { name: 'Calibri', bold: true, size: 11.5, color: { argb: 'FF065F46' } };
   grandTotalRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } }; // Light Emerald
   for (let c = 1; c <= 8; c++) {
     const cell = grandTotalRow.getCell(c);
     cell.border = thinBorder;
-    if ([1, 3, 4, 5, 6, 7].includes(c)) {
-      cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    if ([3, 4, 5, 6, 7].includes(c)) {
+      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     } else {
-      cell.alignment = { horizontal: 'right', vertical: 'middle' };
+      cell.alignment = { horizontal: 'right', vertical: 'middle', wrapText: true };
     }
   }
+  grandTotalRow.getCell(3).numFmt = '$#,##0.##';
 
-  // Set column widths for main sheet
-  ws.columns = [
-    { width: 10 },
-    { width: 28 },
-    { width: 20 },
-    { width: 22 },
-    { width: 20 },
-    { width: 16 },
-    { width: 18 },
-    { width: 34 },
-  ];
+  applyExpensesPageSetup(ws);
 
   // ---------------------------------------------------------
   // SHEET 2: STANDALONE IRAN SHEET
@@ -1906,7 +1940,7 @@ export async function exportExpensesToExcel(
     totalIranUSD,
     totalIranLocal
   );
-  wsIran.columns = ws.columns;
+  applyExpensesPageSetup(wsIran);
 
   // ---------------------------------------------------------
   // SHEET 3: STANDALONE IRAQ SHEET
@@ -1921,7 +1955,7 @@ export async function exportExpensesToExcel(
     totalIraqUSD,
     totalIraqLocal
   );
-  wsIraq.columns = ws.columns;
+  applyExpensesPageSetup(wsIraq);
 
   const buffer = await workbook.xlsx.writeBuffer();
   const dateStr = new Date().toISOString().split('T')[0];
