@@ -998,7 +998,7 @@ ${
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+            <div className="deals-grid grid grid-cols-2 md:grid-cols-2 lg:grid-cols-3 gap-2 md:gap-4 lg:gap-5">
               {filteredTransactions.map((trans) => {
                 const totalTons = Number(trans.config.totalTons) || 0;
                 const buyPrice = Number(trans.config.buyPricePerTonUSD) || 0;
@@ -1012,6 +1012,11 @@ ${
                 const arrivedTons = roundPrecision(truckTons > 0 ? truckTons : (isCompleted ? totalTons : 0), 2);
                 const arrivedPercent = totalTons > 0 ? Math.min(100, Math.round((arrivedTons / totalTons) * 100)) : 0;
                 const expenseCount = trans.expenses?.length || 0;
+                const partnerShortText = trans.config.hasPartner
+                  ? trans.config.partnerName
+                    ? `${trans.config.partnerName} (${trans.config.partnerSharePercent}%)`
+                    : `هاوبەش (${trans.config.partnerSharePercent}%)`
+                  : 'بێ هاوبەش (تایبەت)';
 
                 return (
                   <div
@@ -1020,18 +1025,18 @@ ${
                       setSelectedTransactionId(trans.id);
                       playSound('click');
                     }}
-                    className={`rounded-2xl p-5 shadow-lg group cursor-pointer flex flex-col justify-between transition-all duration-200 relative ${
+                    className={`deal-card rounded-2xl p-5 shadow-lg group cursor-pointer flex flex-col justify-between transition-all duration-200 relative overflow-hidden ${
                       isCompleted
-                        ? 'bg-gradient-to-b from-[#0b1b14] via-[#091711] to-[#07130e] border border-emerald-500/35 hover:border-emerald-500/55 shadow-emerald-950/30'
+                        ? 'deal-card-completed bg-gradient-to-b from-[#0b1b14] via-[#091711] to-[#07130e] border border-emerald-500/35 hover:border-emerald-500/55 shadow-emerald-950/30'
                         : 'bg-[#0f1115] border border-white/[0.08] hover:border-white/25 hover:bg-[#13161e]'
                     }`}
                   >
-                    <div>
+                    <div className="min-w-0">
                       {/* Card Header: Icon, Name & Status */}
-                      <div className="flex items-start justify-between gap-3 mb-3.5">
-                        <div className="flex items-center gap-3">
+                      <div className="deal-card-header flex items-start justify-between gap-3 mb-3.5">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
                           <div
-                            className={`p-2.5 rounded-xl border transition-colors shrink-0 ${
+                            className={`deal-card-icon p-2.5 rounded-xl border transition-colors shrink-0 ${
                               isCompleted
                                 ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25 group-hover:bg-emerald-500 group-hover:text-black'
                                 : 'bg-white/[0.04] text-white border-white/[0.08] group-hover:bg-white group-hover:text-black'
@@ -1039,45 +1044,45 @@ ${
                           >
                             <Truck className="w-5 h-5" />
                           </div>
-                          <div>
-                            <h2 className="text-base sm:text-lg font-bold text-white group-hover:text-white transition-colors line-clamp-1">
+                          <div className="min-w-0 flex-1">
+                            <h2 className="deal-card-title text-base sm:text-lg font-bold text-white group-hover:text-white transition-colors truncate">
                               {trans.name}
                             </h2>
                           </div>
                         </div>
 
                         {isCompleted ? (
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center gap-1 shrink-0 shadow-sm shadow-emerald-950/40">
-                            <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                          <span className="deal-card-status px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center gap-1 shrink-0 shadow-sm shadow-emerald-950/40">
+                            <CheckCircle2 className="w-3 h-3 text-emerald-400 deal-card-status-icon" />
                             <span>تەواوکراو</span>
                           </span>
                         ) : (
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 shrink-0">
+                          <span className="deal-card-status px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 shrink-0">
                             چالاک
                           </span>
                         )}
                       </div>
 
-                      {/* 4 Metrics Grid */}
-                      <div className={`grid grid-cols-2 gap-2 my-4 pt-3 border-t text-xs ${
+                      {/* 4 Metrics Grid (Desktop 2x2 / Mobile 4 compact key-value rows) */}
+                      <div className={`deal-card-metrics grid grid-cols-2 gap-2 my-4 pt-3 border-t text-xs ${
                         isCompleted ? 'border-emerald-500/15' : 'border-white/[0.06]'
                       }`}>
-                        <div className={`p-2.5 rounded-xl border ${
+                        <div className={`deal-metric-item p-2.5 rounded-xl border ${
                           isCompleted ? 'bg-[#050e09]/80 border-emerald-500/15' : 'bg-[#050505] border-white/[0.06]'
                         }`}>
-                          <span className="text-[10px] text-neutral-400 block mb-0.5">کۆی بار</span>
-                          <span className="font-bold text-white">
-                            {formatNumber(totalTons)} <span className="text-[10px] font-normal text-neutral-400">تۆن</span>
+                          <span className="deal-metric-label text-[10px] text-neutral-400 block mb-0.5">کۆی بار</span>
+                          <span className="deal-metric-value font-bold text-white font-numeric">
+                            {formatNumber(totalTons)} <span className="deal-metric-unit text-[10px] font-normal text-neutral-400">تۆن</span>
                           </span>
                         </div>
 
-                        <div className={`p-2.5 rounded-xl border ${
+                        <div className={`deal-metric-item p-2.5 rounded-xl border ${
                           isCompleted ? 'bg-[#050e09]/80 border-emerald-500/15' : 'bg-[#050505] border-white/[0.06]'
                         }`}>
-                          <div className="flex items-center justify-between mb-0.5">
-                            <span className="text-[10px] text-neutral-400">باری گەیشتوو</span>
+                          <div className="deal-metric-head flex items-center justify-between mb-0.5">
+                            <span className="deal-metric-label text-[10px] text-neutral-400">باری گەیشتوو</span>
                             {totalTons > 0 && (
-                              <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded font-numeric ${
+                              <span className={`deal-metric-percent text-[9px] font-bold px-1.5 py-0.5 rounded font-numeric ${
                                 isCompleted || arrivedTons >= totalTons
                                   ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                                   : 'bg-white/10 text-neutral-300 border border-white/10'
@@ -1086,70 +1091,72 @@ ${
                               </span>
                             )}
                           </div>
-                          <span className={`font-bold font-numeric ${
+                          <span className={`deal-metric-value font-bold font-numeric ${
                             isCompleted || arrivedTons > 0 ? 'text-emerald-400' : 'text-white'
                           }`}>
-                            {formatNumber(arrivedTons)} <span className="text-[10px] font-normal text-neutral-400">تۆن</span>
+                            {formatNumber(arrivedTons)} <span className="deal-metric-unit text-[10px] font-normal text-neutral-400">تۆن</span>
                           </span>
                         </div>
 
-                        <div className={`p-2.5 rounded-xl border ${
+                        <div className={`deal-metric-item p-2.5 rounded-xl border ${
                           isCompleted ? 'bg-[#050e09]/80 border-emerald-500/15' : 'bg-[#050505] border-white/[0.06]'
                         }`}>
-                          <span className="text-[10px] text-neutral-400 block mb-0.5">نرخی کڕین</span>
-                          <span className="font-bold text-white">
-                            ${formatNumber(buyPrice)} <span className="text-[10px] font-normal text-neutral-400">/ تۆن</span>
+                          <span className="deal-metric-label text-[10px] text-neutral-400 block mb-0.5">نرخی کڕین</span>
+                          <span className="deal-metric-value font-bold text-white font-numeric">
+                            ${formatNumber(buyPrice)} <span className="deal-metric-unit text-[10px] font-normal text-neutral-400">/ تۆن</span>
                           </span>
                         </div>
 
-                        <div className={`p-2.5 rounded-xl border ${
+                        <div className={`deal-metric-item p-2.5 rounded-xl border ${
                           isCompleted ? 'bg-[#050e09]/80 border-emerald-500/15' : 'bg-[#050505] border-white/[0.06]'
                         }`}>
-                          <span className="text-[10px] text-neutral-400 block mb-0.5">نرخی فرۆشتن</span>
-                          <span className="font-bold text-white">
+                          <span className="deal-metric-label text-[10px] text-neutral-400 block mb-0.5">نرخی فرۆشتن</span>
+                          <span className="deal-metric-value font-bold text-white font-numeric">
                             {sellPrice > 0 ? (
                               <>
                                 ${formatNumber(sellPrice)}{' '}
-                                <span className="text-[10px] font-normal text-neutral-400">/ تۆن</span>
+                                <span className="deal-metric-unit text-[10px] font-normal text-neutral-400">/ تۆن</span>
                               </>
                             ) : (
-                              <span className="text-neutral-400 text-xs font-medium">دیاری نەکراوە (None)</span>
+                              <span className="deal-metric-none text-neutral-400 text-xs font-medium">
+                                دیاری نەکراوە<span className="deal-metric-none-en"> (None)</span>
+                              </span>
                             )}
                           </span>
                         </div>
                       </div>
 
                       {/* Partner info and expenses badge */}
-                      <div className="text-[11px] text-neutral-400 flex items-center justify-between pb-3">
+                      <div className="deal-card-meta-desktop hidden md:flex text-[11px] text-neutral-400 items-center justify-between pb-3">
                         <span className="flex items-center gap-1.5">
                           <User className="w-3.5 h-3.5 text-neutral-500" />
-                          <span>
-                            {trans.config.hasPartner ? (
-                              trans.config.partnerName ? `${trans.config.partnerName} (${trans.config.partnerSharePercent}%)` : `هاوبەش (${trans.config.partnerSharePercent}%)`
-                            ) : (
-                              'بێ هاوبەش (تایبەت)'
-                            )}
-                          </span>
+                          <span>{partnerShortText}</span>
                         </span>
                         <span>
                           {truckCount > 0 ? `${truckCount} بارهەڵگر • ` : ''}
                           {expenseCount} خەرجی تۆمارکراو
                         </span>
                       </div>
+
+                      {/* Compact single-line Partner & Expenses on Mobile */}
+                      <div className="deal-card-meta-mobile md:hidden text-neutral-400 truncate">
+                        {partnerShortText} • {expenseCount} خەرجی
+                      </div>
                     </div>
 
                     {/* Card Footer: Open CTA */}
-                    <div className={`pt-3 border-t flex items-center justify-between mt-auto ${
+                    <div className={`deal-card-footer pt-3 border-t flex items-center justify-between mt-auto ${
                       isCompleted ? 'border-emerald-500/15' : 'border-white/[0.06]'
                     }`}>
-                      <div className={`flex items-center gap-2 text-xs font-bold transition-colors ${
+                      <div className={`deal-card-cta flex items-center gap-2 text-xs font-bold transition-colors ${
                         isCompleted ? 'text-emerald-300 group-hover:text-emerald-200' : 'text-white group-hover:text-neutral-200'
                       }`}>
-                        <span>بینینی ئەم مامەڵەیە</span>
-                        <ArrowRight className="w-3.5 h-3.5 group-hover:-translate-x-1 transition-transform" />
+                        <span className="deal-cta-full">بینینی ئەم مامەڵەیە</span>
+                        <span className="deal-cta-short">بینین</span>
+                        <ArrowRight className="deal-cta-arrow w-3.5 h-3.5 group-hover:-translate-x-1 transition-transform" />
                       </div>
 
-                      <div className="flex items-center gap-1">
+                      <div className="deal-card-actions flex items-center gap-1">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -1158,7 +1165,7 @@ ${
                             exportPopcornToExcel(trans, { singleOnly: true });
                             playSound('success');
                           }}
-                          className="p-2 rounded-lg text-neutral-400 hover:text-emerald-400 hover:bg-emerald-500/10 transition-colors cursor-pointer"
+                          className="deal-card-action-btn p-2 rounded-lg text-neutral-400 hover:text-emerald-400 hover:bg-emerald-500/10 transition-colors cursor-pointer"
                           title={`داگرتنی فایلی ئێکسڵی مامەڵەی «${trans.name}»`}
                         >
                           <FileSpreadsheet className="w-4 h-4" />
@@ -1172,7 +1179,7 @@ ${
                               e.stopPropagation();
                               setTransactionToDelete(trans);
                             }}
-                            className="p-2 rounded-lg text-neutral-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                            className="deal-card-action-btn p-2 rounded-lg text-neutral-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
                             title="سڕینەوەی ئەم مامەڵەیە"
                           >
                             <Trash2 className="w-4 h-4" />
