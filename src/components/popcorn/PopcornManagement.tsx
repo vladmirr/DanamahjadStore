@@ -71,7 +71,15 @@ import {
   normalizeSenderName,
   dedupeSenders,
 } from '../../services/popcornStorage';
-import { formatUSD, formatNumber, roundPrecision, playSound } from '../../utils/formatters';
+import {
+  formatUSD,
+  formatNumber,
+  roundPrecision,
+  sumExactDecimals,
+  subtractExactDecimals,
+  formatExactTonnage,
+  playSound,
+} from '../../utils/formatters';
 import { exportPopcornToExcel, exportTrucksToExcel, exportExpensesToExcel } from '../../utils/excelExport';
 import { TiltCard } from '../common/TiltCard';
 import { AIChatWidget } from '../ai/AIChatWidget';
@@ -453,20 +461,20 @@ export const PopcornManagement: React.FC = () => {
   const isLocked = isTransactionCompleted && !isEditingUnlocked;
 
   const totalTonsCarried = useMemo(() => {
-    const raw = trucks.reduce((acc, t) => acc + (Number(t.tonsCarried) || 0), 0);
+    const raw = sumExactDecimals(trucks.map((t) => t.tonsRaw ?? t.tonsCarried));
     if (raw === 0 && isTransactionCompleted) return totalCargoTons;
-    return roundPrecision(raw, 2);
+    return raw;
   }, [trucks, isTransactionCompleted, totalCargoTons]);
 
   const deliveredTons = useMemo(() => {
-    const raw = trucks
-      .filter((t) => t.status === 'delivered')
-      .reduce((acc, t) => acc + (Number(t.tonsCarried) || 0), 0);
+    const raw = sumExactDecimals(
+      trucks.filter((t) => t.status === 'delivered').map((t) => t.tonsRaw ?? t.tonsCarried)
+    );
     if (raw === 0 && isTransactionCompleted) return totalCargoTons;
-    return roundPrecision(raw, 2);
+    return raw;
   }, [trucks, isTransactionCompleted, totalCargoTons]);
 
-  const remainingTonsToTransport = Math.max(0, roundPrecision(totalCargoTons - totalTonsCarried, 2));
+  const remainingTonsToTransport = Math.max(0, subtractExactDecimals(totalCargoTons, totalTonsCarried));
 
   // 3. Cost Iran Side & Cost Iraq Side
   const iranExpenses = useMemo(() => {
@@ -539,14 +547,14 @@ export const PopcornManagement: React.FC = () => {
   const senderTonnageSummary = useMemo(() => {
     const groups = new Map<
       string,
-      { name: string; totalTons: number; truckCount: number; isUnspecified: boolean }
+      { name: string; tonsList: Array<number | string>; truckCount: number; isUnspecified: boolean }
     >();
 
-    let rawGrandTotal = 0;
+    const allTonsList: Array<number | string> = [];
 
     for (const t of trucks) {
-      const tons = Number(t.tonsCarried) || 0;
-      rawGrandTotal += tons;
+      const val = t.tonsRaw && t.tonsRaw.trim() ? t.tonsRaw.trim() : Number(t.tonsCarried) || 0;
+      allTonsList.push(val);
 
       const cleaned = normalizeSenderName(t.sentBy || '');
       const isUnspecified = !cleaned;
@@ -555,12 +563,12 @@ export const PopcornManagement: React.FC = () => {
 
       const existing = groups.get(key);
       if (existing) {
-        existing.totalTons += tons;
+        existing.tonsList.push(val);
         existing.truckCount += 1;
       } else {
         groups.set(key, {
           name: displayName,
-          totalTons: tons,
+          tonsList: [val],
           truckCount: 1,
           isUnspecified,
         });
@@ -569,8 +577,10 @@ export const PopcornManagement: React.FC = () => {
 
     const items = Array.from(groups.values())
       .map((entry) => ({
-        ...entry,
-        totalTons: parseFloat(entry.totalTons.toFixed(2)),
+        name: entry.name,
+        truckCount: entry.truckCount,
+        isUnspecified: entry.isUnspecified,
+        totalTons: sumExactDecimals(entry.tonsList),
       }))
       .sort((a, b) => {
         if (a.isUnspecified !== b.isUnspecified) return a.isUnspecified ? 1 : -1;
@@ -579,7 +589,7 @@ export const PopcornManagement: React.FC = () => {
 
     return {
       items,
-      grandTotalTons: parseFloat(rawGrandTotal.toFixed(2)),
+      grandTotalTons: sumExactDecimals(allTonsList),
       grandTotalTrucks: trucks.length,
     };
   }, [trucks]);
@@ -866,7 +876,8 @@ export const PopcornManagement: React.FC = () => {
     setEditingTruck(truck);
     setTruckForm({
       plateNumber: truck.plateNumber,
-      tonsCarried: String(roundPrecision(truck.tonsCarried, 2)),
+      tonsCarried:
+        truck.tonsRaw && truck.tonsRaw.trim() !== '' ? truck.tonsRaw.trim() : String(truck.tonsCarried),
       driverName: truck.driverName,
       sentBy: truck.sentBy || '',
       destination: truck.destination || '',
@@ -884,12 +895,13 @@ export const PopcornManagement: React.FC = () => {
       showToast('مامەڵەکە قفڵ کراوە و گۆڕانکاری وەرناگیرێت', 'warning');
       return;
     }
-    if (!truckForm.plateNumber.trim() || !truckForm.tonsCarried || !truckForm.driverName.trim()) {
+    const rawTons = truckForm.tonsCarried.trim();
+    const numericTons = Number(rawTons);
+    if (!truckForm.plateNumber.trim() || !rawTons || isNaN(numericTons) || numericTons <= 0 || !truckForm.driverName.trim()) {
       playSound('error');
       return;
     }
 
-    const tons = roundPrecision(Number(truckForm.tonsCarried) || 0, 2);
     const dest = truckForm.destination.trim() || '';
     const truckNotes = truckForm.notes.trim() || '';
     const senderName = normalizeSenderName(truckForm.sentBy);
@@ -908,7 +920,8 @@ export const PopcornManagement: React.FC = () => {
             ? {
                 ...t,
                 plateNumber: truckForm.plateNumber.trim(),
-                tonsCarried: tons,
+                tonsCarried: numericTons,
+                tonsRaw: rawTons,
                 driverName: truckForm.driverName.trim(),
                 sentBy: senderName,
                 destination: dest,
@@ -921,7 +934,8 @@ export const PopcornManagement: React.FC = () => {
         const newTruck: PopcornTruck = {
           id: `truck-${Date.now()}`,
           plateNumber: truckForm.plateNumber.trim(),
-          tonsCarried: tons,
+          tonsCarried: numericTons,
+          tonsRaw: rawTons,
           driverName: truckForm.driverName.trim(),
           sentBy: senderName,
           destination: dest,
@@ -1119,8 +1133,8 @@ ${config.originCountry ? `📍 سەرچاوە: ${config.originCountry}\n` : ''}�
 ${sellPricePerTon > 0 ? `📈 نرخی فرۆشتن: $${sellPricePerTon}/تۆن | کۆی داهات: ${formatUSD(expectedTotalRevenue)}` : '📈 نرخی فرۆشتن: دیاری نەکراوە (None)'}
 ----------------------------------------
 🚚 بارهەڵگرەکانی ئێران:
-- بڕی باری هاتووی تۆمارکراو: ${formatNumber(totalTonsCarried)} تۆن (${trucks.length} بارهەڵگر)
-- بڕی ماوە: ${formatNumber(remainingTonsToTransport)} تۆن
+- بڕی باری هاتووی تۆمارکراو: ${formatExactTonnage(totalTonsCarried)} تۆن (${trucks.length} بارهەڵگر)
+- بڕی ماوە: ${formatExactTonnage(remainingTonsToTransport)} تۆن
 ----------------------------------------
 📉 خەرجییەکان:
 - خەرجییەکانی ئێران و ترانزێت: ${formatUSD(totalIranSpending)}
@@ -1256,11 +1270,12 @@ ${
                 const sellPrice = Number(trans.config.sellingPricePerTonUSD) || 0;
                 const truckCount = trans.trucks?.length || 0;
                 const isCompleted = trans.status === 'completed';
-                const truckTons = (trans.trucks || []).reduce((sum, t) => {
-                  if (t.status && t.status !== 'delivered') return sum;
-                  return sum + (Number(t.tonsCarried) || 0);
-                }, 0);
-                const arrivedTons = roundPrecision(truckTons > 0 ? truckTons : (isCompleted ? totalTons : 0), 2);
+                const truckTons = sumExactDecimals(
+                  (trans.trucks || [])
+                    .filter((t) => !t.status || t.status === 'delivered')
+                    .map((t) => t.tonsRaw ?? t.tonsCarried)
+                );
+                const arrivedTons = truckTons > 0 ? truckTons : isCompleted ? totalTons : 0;
                 const arrivedPercent = totalTons > 0 ? Math.min(100, Math.round((arrivedTons / totalTons) * 100)) : 0;
                 const expenseCount = trans.expenses?.length || 0;
                 const partnerShortText = trans.config.hasPartner
@@ -1345,7 +1360,7 @@ ${
                           <span className={`deal-metric-value font-bold font-numeric ${
                             isCompleted || arrivedTons > 0 ? 'text-emerald-400' : 'text-white'
                           }`}>
-                            {formatNumber(arrivedTons)} <span className="deal-metric-unit text-[10px] font-normal text-neutral-400">تۆن</span>
+                            {formatExactTonnage(arrivedTons)} <span className="deal-metric-unit text-[10px] font-normal text-neutral-400">تۆن</span>
                           </span>
                         </div>
 
@@ -1867,7 +1882,7 @@ ${
               <span className="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#050505] border border-white/10 text-neutral-300 font-numeric font-medium text-xs">
                 <span>{trucks.length} بارهەڵگر</span>
                 <span className="text-neutral-600">|</span>
-                <span>{formatNumber(totalTonsCarried)} لە {formatNumber(totalCargoTons)} تۆن</span>
+                <span>{formatExactTonnage(totalTonsCarried)} لە {formatExactTonnage(totalCargoTons)} تۆن</span>
                 <span className="px-1.5 py-0.5 rounded bg-white/10 text-white border border-white/15 text-[10px] font-bold">
                   {Math.min(100, Math.round((totalTonsCarried / (totalCargoTons || 1)) * 100))}%
                 </span>
@@ -1903,7 +1918,7 @@ ${
                     <h3 className="text-base font-bold text-white flex items-center gap-2">
                       <span>زانیاری بارهەڵگرەکان</span>
                       <span className="text-xs px-2.5 py-0.5 rounded-full bg-white/[0.06] text-neutral-300 border border-white/10 font-numeric font-medium">
-                        {trucks.length} بارهەڵگر ({formatNumber(totalTonsCarried)} لە {formatNumber(totalCargoTons)} تۆن)
+                        {trucks.length} بارهەڵگر ({formatExactTonnage(totalTonsCarried)} لە {formatExactTonnage(totalCargoTons)} تۆن)
                       </span>
                     </h3>
                     <p className="text-xs text-neutral-400 mt-0.5">
@@ -1965,7 +1980,7 @@ ${
                 </div>
 
                 <div className="text-xs text-neutral-400 font-medium font-numeric">
-                  کۆی گشتی تۆمارکراو: <span className="text-white font-bold">{trucks.length}</span> بارهەڵگر ({formatNumber(totalTonsCarried)} تۆن)
+                  کۆی گشتی تۆمارکراو: <span className="text-white font-bold">{trucks.length}</span> بارهەڵگر ({formatExactTonnage(totalTonsCarried)} تۆن)
                 </div>
               </div>
 
@@ -2026,7 +2041,7 @@ ${
                               </td>
 
                               <td className="py-3 px-4 font-bold text-white font-numeric text-sm whitespace-nowrap">
-                                {formatNumber(truck.tonsCarried)} تۆن
+                                {truck.tonsRaw && truck.tonsRaw.trim() !== '' ? truck.tonsRaw.trim() : truck.tonsCarried} تۆن
                               </td>
 
                               <td className="py-3 px-4 text-neutral-300 whitespace-nowrap">
@@ -2082,7 +2097,7 @@ ${
                           <td className="py-3 px-4 text-neutral-500">—</td>
                           <td className="py-3 px-4 text-neutral-500">—</td>
                           <td className="py-3 px-4 text-white font-numeric text-sm">
-                            {formatNumber(filteredTrucks.reduce((acc, t) => acc + (Number(t.tonsCarried) || 0), 0))} تۆن
+                            {formatExactTonnage(sumExactDecimals(filteredTrucks.map((t) => t.tonsRaw ?? t.tonsCarried)))} تۆن
                           </td>
                           <td className="py-3 px-4 text-neutral-500">—</td>
                           <td className="py-3 px-4 text-neutral-500">—</td>
@@ -2115,7 +2130,7 @@ ${
                     <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs font-numeric">
                       <span className="text-slate-300 font-medium">کۆی گشتی:</span>
                       <span className="font-extrabold text-amber-400">
-                        {formatNumber(senderTonnageSummary.grandTotalTons)} تۆن
+                        {formatExactTonnage(senderTonnageSummary.grandTotalTons)} تۆن
                       </span>
                       <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-white/[0.06] text-slate-300 border border-white/10">
                         {senderTonnageSummary.grandTotalTrucks} بارهەڵگر
@@ -2168,7 +2183,7 @@ ${
                               item.isUnspecified ? 'text-amber-300' : 'text-emerald-400'
                             }`}
                           >
-                            {formatNumber(item.totalTons)} تۆن
+                            {formatExactTonnage(item.totalTons)} تۆن
                           </span>
                         </button>
                       );
@@ -3266,12 +3281,20 @@ ${
                       بڕی بار بە تۆن <span className="text-rose-400">*</span>
                     </label>
                     <input
-                      type="number"
-                      step="any"
+                      type="text"
+                      inputMode="decimal"
                       required
-                      placeholder="نموونە: 25.5"
+                      placeholder="نموونە: 25.90 یان 26.584"
                       value={truckForm.tonsCarried}
-                      onChange={(e) => setTruckForm({ ...truckForm, tonsCarried: e.target.value })}
+                      onChange={(e) => {
+                        const normalized = e.target.value
+                          .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+                          .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+                          .replace(/,/g, '.');
+                        if (/^\d*\.?\d*$/.test(normalized)) {
+                          setTruckForm({ ...truckForm, tonsCarried: normalized });
+                        }
+                      }}
                       className="w-full bg-[#050505] border border-white/10 rounded-xl px-3 py-2 text-white placeholder-neutral-500 font-numeric focus:outline-none focus:border-white/30"
                     />
                   </div>
@@ -3922,7 +3945,7 @@ ${
               <div>
                 <h4 className="text-base font-bold text-white">سڕینەوەی بارهەڵگر؟</h4>
                 <p className="text-xs text-neutral-400 mt-1">
-                  ئایا دڵنیایت لە سڕینەوەی بارهەڵگری <strong className="text-white">{truckToDelete.plateNumber}</strong> بە بڕی {formatNumber(truckToDelete.tonsCarried)} تۆن؟
+                  ئایا دڵنیایت لە سڕینەوەی بارهەڵگری <strong className="text-white">{truckToDelete.plateNumber}</strong> بە بڕی {truckToDelete.tonsRaw && truckToDelete.tonsRaw.trim() !== '' ? truckToDelete.tonsRaw.trim() : truckToDelete.tonsCarried} تۆن؟
                 </p>
               </div>
               <div className="flex items-center justify-center gap-2 pt-2">

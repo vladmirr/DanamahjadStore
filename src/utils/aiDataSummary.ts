@@ -1,9 +1,15 @@
 import { PopcornTransaction } from '../types/popcorn';
 import { normalizeSenderName } from '../services/popcornStorage';
+import { sumExactDecimals, subtractExactDecimals } from './formatters';
 
 function cleanNum(value: number): number {
   const n = Number(value) || 0;
   return parseFloat(n.toFixed(2));
+}
+
+function cleanTons(value: number): number {
+  const n = Number(value) || 0;
+  return parseFloat(n.toFixed(6));
 }
 
 export interface DealsDataSummaryInput {
@@ -46,20 +52,21 @@ export function buildDealsDataSummary({
     const dealExpenses = Array.isArray(trans.expenses) ? trans.expenses : [];
     const isCompleted = trans.status === 'completed';
 
-    const totalTons = cleanNum(trans.config?.totalTons || 0);
+    const totalTons = cleanTons(trans.config?.totalTons || 0);
     const buyPricePerTonUSD = cleanNum(trans.config?.buyPricePerTonUSD || 0);
     const sellPricePerTonUSD = cleanNum(trans.config?.sellingPricePerTonUSD || 0);
 
     // Group trucks by sender ("نێردراوە لەلایەن") for this deal
     const dealSenderMap = new Map<
       string,
-      { sender: string; totalTons: number; truckCount: number }
+      { sender: string; tonsList: Array<number | string>; truckCount: number }
     >();
-    let sumTruckTons = 0;
+    const dealTonsList: Array<number | string> = [];
 
     const trucksDetailed = dealTrucks.map((trk) => {
-      const tons = cleanNum(trk.tonsCarried || 0);
-      sumTruckTons += tons;
+      const tons = Number(trk.tonsCarried) || 0;
+      const tonsDisplay = trk.tonsRaw && trk.tonsRaw.trim() ? trk.tonsRaw.trim() : String(tons);
+      dealTonsList.push(tonsDisplay);
 
       const cleanedSender = normalizeSenderName(trk.sentBy || '');
       const senderLabel = cleanedSender || 'دیاری نەکراوە';
@@ -67,24 +74,33 @@ export function buildDealsDataSummary({
 
       const dealEntry = dealSenderMap.get(senderKey);
       if (dealEntry) {
-        dealEntry.totalTons += tons;
+        dealEntry.tonsList.push(tonsDisplay);
         dealEntry.truckCount += 1;
       } else {
-        dealSenderMap.set(senderKey, { sender: senderLabel, totalTons: tons, truckCount: 1 });
+        dealSenderMap.set(senderKey, {
+          sender: senderLabel,
+          tonsList: [tonsDisplay],
+          truckCount: 1,
+        });
       }
 
       const overallEntry = overallSenderMap.get(senderKey);
       if (overallEntry) {
-        overallEntry.totalTons += tons;
+        overallEntry.totalTons = sumExactDecimals([overallEntry.totalTons, tonsDisplay]);
         overallEntry.truckCount += 1;
       } else {
-        overallSenderMap.set(senderKey, { sender: senderLabel, totalTons: tons, truckCount: 1 });
+        overallSenderMap.set(senderKey, {
+          sender: senderLabel,
+          totalTons: tons,
+          truckCount: 1,
+        });
       }
 
       return {
         plateNumber: trk.plateNumber || '',
         driverName: trk.driverName || '',
         tons,
+        tonsRaw: tonsDisplay,
         dispatchDate: trk.dispatchDate || '',
         destination: trk.destination || '',
         sentBy: senderLabel,
@@ -92,11 +108,12 @@ export function buildDealsDataSummary({
       };
     });
 
-    const arrivedTons = cleanNum(sumTruckTons > 0 ? sumTruckTons : isCompleted ? totalTons : 0);
-    const remainingTons = cleanNum(Math.max(0, totalTons - arrivedTons));
+    const sumTruckTons = sumExactDecimals(dealTonsList);
+    const arrivedTons = cleanTons(sumTruckTons > 0 ? sumTruckTons : isCompleted ? totalTons : 0);
+    const remainingTons = cleanTons(Math.max(0, subtractExactDecimals(totalTons, arrivedTons)));
 
-    overallPlannedTons += totalTons;
-    overallArrivedTons += arrivedTons;
+    overallPlannedTons = sumExactDecimals([overallPlannedTons, totalTons]);
+    overallArrivedTons = sumExactDecimals([overallArrivedTons, arrivedTons]);
     overallTrucksCount += dealTrucks.length;
 
     // Group expenses by branch & recipient ("نێردراوە بۆ کێ؟") for this deal
@@ -185,7 +202,11 @@ export function buildDealsDataSummary({
     });
 
     const tonsBySender = Array.from(dealSenderMap.values())
-      .map((s) => ({ ...s, totalTons: cleanNum(s.totalTons) }))
+      .map((s) => ({
+        sender: s.sender,
+        totalTons: cleanTons(sumExactDecimals(s.tonsList)),
+        truckCount: s.truckCount,
+      }))
       .sort((a, b) => b.totalTons - a.totalTons);
 
     const moneySentByRecipient = Array.from(dealRecipientMap.values())
@@ -224,7 +245,7 @@ export function buildDealsDataSummary({
   });
 
   const overallTonsBySender = Array.from(overallSenderMap.values())
-    .map((s) => ({ ...s, totalTons: cleanNum(s.totalTons) }))
+    .map((s) => ({ ...s, totalTons: cleanTons(s.totalTons) }))
     .sort((a, b) => b.totalTons - a.totalTons);
 
   const overallMoneySentByRecipient = Array.from(overallRecipientMap.values())
@@ -243,9 +264,9 @@ export function buildDealsDataSummary({
     totalDeals: deals.length,
     activeDealsCount: transactions.filter((t) => t.status !== 'completed').length,
     completedDealsCount: transactions.filter((t) => t.status === 'completed').length,
-    overallPlannedTons: cleanNum(overallPlannedTons),
-    overallArrivedTons: cleanNum(overallArrivedTons),
-    overallRemainingTons: cleanNum(Math.max(0, overallPlannedTons - overallArrivedTons)),
+    overallPlannedTons: cleanTons(overallPlannedTons),
+    overallArrivedTons: cleanTons(overallArrivedTons),
+    overallRemainingTons: cleanTons(Math.max(0, subtractExactDecimals(overallPlannedTons, overallArrivedTons))),
     overallTrucksCount,
     overallTonsBySender,
     overallExpenses: {

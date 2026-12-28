@@ -70,6 +70,77 @@ export function formatNumber(num: number | null | undefined, maxDecimals: number
 }
 
 /**
+ * Count decimal places in a numeric string or number (capped at 6 for safe integer scaling)
+ */
+export function getDecimalPlaces(val: string | number | null | undefined): number {
+  if (val === null || val === undefined) return 0;
+  const str = String(val).trim();
+  const dotIdx = str.indexOf('.');
+  if (dotIdx === -1) return 0;
+  return Math.min(6, Math.max(0, str.length - dotIdx - 1));
+}
+
+/**
+ * Sum decimal numbers cleanly using integer scaling to prevent floating-point artifacts
+ * (e.g., 26.584 + 25.900 = 52.484 instead of 52.484000000000005 or rounding to 52.48).
+ */
+export function sumExactDecimals(
+  items: Array<number | string | null | undefined>
+): number {
+  let maxScale = 0;
+  const nums: number[] = [];
+
+  for (const item of items) {
+    const n = Number(item);
+    if (!isNaN(n)) {
+      nums.push(n);
+      const dec = getDecimalPlaces(item);
+      if (dec > maxScale) maxScale = dec;
+    }
+  }
+
+  const scale = Math.min(6, Math.max(maxScale, 3));
+  const factor = Math.pow(10, scale);
+  let scaledSum = 0;
+  for (const n of nums) {
+    scaledSum += Math.round(n * factor);
+  }
+  return scaledSum / factor;
+}
+
+/**
+ * Subtract two decimal numbers cleanly without floating-point artifacts (a - b)
+ */
+export function subtractExactDecimals(a: number, b: number): number {
+  const scale = Math.min(6, Math.max(getDecimalPlaces(a), getDecimalPlaces(b), 3));
+  const factor = Math.pow(10, scale);
+  return (Math.round((Number(a) || 0) * factor) - Math.round((Number(b) || 0) * factor)) / factor;
+}
+
+/**
+ * Format exact tonnage totals with thousand separators while preserving up to 6 decimals
+ * (never truncates 3-decimal weights like 52.484 down to 52.48).
+ */
+export function formatExactTonnage(num: number | null | undefined): string {
+  const val = Number(num);
+  if (isNaN(val)) return '0';
+  const cleanVal = roundPrecision(val, 6);
+  return new Intl.NumberFormat('en-US', {
+    maximumFractionDigits: 6,
+  }).format(cleanVal);
+}
+
+/**
+ * Build an Excel number format string matching the exact decimal places of a raw string
+ * (e.g. "25.90" -> "#,##0.00", "25.900" -> "#,##0.000", "26" -> "#,##0").
+ */
+export function getExcelNumFmtForRaw(raw: string | number | undefined): string {
+  const dec = getDecimalPlaces(raw);
+  if (dec <= 0) return '#,##0';
+  return `#,##0.${'0'.repeat(dec)}`;
+}
+
+/**
  * Format date into Kurdish friendly readable string
  */
 export function formatDateKurdish(dateString: string): string {
