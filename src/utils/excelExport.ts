@@ -1703,14 +1703,15 @@ export async function exportExpensesToExcel(
   const totalOverallUSD = totalIranUSD + totalIraqUSD;
 
   const expenseColumnWidths = [
-    { width: 10 }, // A: ڕیزبەندی
-    { width: 24 }, // B: ناونیشانی خەرجی
-    { width: 16 }, // C: بڕ بە دۆلار ($ USD)
-    { width: 18 }, // D: بڕ بە دراو
-    { width: 18 }, // E: نرخی گۆڕینەوە / سەرف
-    { width: 14 }, // F: بەروار
-    { width: 16 }, // G: دراوە لەلایەن
-    { width: 24 }, // H: تێبینی و پسوولە
+    { width: 9 },  // A: ڕیزبەندی
+    { width: 22 }, // B: ناونیشانی خەرجی
+    { width: 15 }, // C: بڕ بە دۆلار ($ USD)
+    { width: 17 }, // D: بڕ بە دراو
+    { width: 16 }, // E: نرخی گۆڕینەوە / سەرف
+    { width: 13 }, // F: بەروار
+    { width: 15 }, // G: دراوە لەلایەن
+    { width: 16 }, // H: نێردراوە بۆ
+    { width: 22 }, // I: تێبینی و پسوولە
   ];
 
   // Configure Landscape A4 Fit-to-1-Page print setup & optimized columns for a worksheet
@@ -1732,12 +1733,12 @@ export async function exportExpensesToExcel(
         header: 0.2,
         footer: 0.2,
       },
-      printArea: `A1:H${Math.max(1, sheet.rowCount)}`,
+      printArea: `A1:I${Math.max(1, sheet.rowCount)}`,
     };
   };
 
   // ---------------------------------------------------------
-  // MAIN SHEET: BOTH TABLES (VERTICAL STACK WITHIN A–H ON 1 PAGE)
+  // MAIN SHEET: BOTH TABLES (VERTICAL STACK WITHIN A–I ON 1 PAGE)
   // ---------------------------------------------------------
   const ws = workbook.addWorksheet('خەرجییەکان (دوو خشتە)', {
     views: [{ rightToLeft: true }],
@@ -1745,7 +1746,7 @@ export async function exportExpensesToExcel(
 
   // Main Page Header
   const titleRow = ws.addRow([`تۆماری خەرجییەکانی ئێران و عێراق - ${transactionName}`]);
-  ws.mergeCells('A1:H1');
+  ws.mergeCells('A1:I1');
   titleRow.height = 32;
   const titleCell = ws.getCell('A1');
   titleCell.font = { name: 'Calibri', bold: true, size: 14, color: { argb: 'FFFFFFFF' } };
@@ -1756,7 +1757,7 @@ export async function exportExpensesToExcel(
   const infoRow = ws.addRow([
     `کۆی گشتی هەردوو لق: $${totalOverallUSD.toLocaleString()} USD | ئێران: $${totalIranUSD.toLocaleString()} | عێراق: $${totalIraqUSD.toLocaleString()} | بەروار: ${new Date().toISOString().split('T')[0]}`,
   ]);
-  ws.mergeCells('A2:H2');
+  ws.mergeCells('A2:I2');
   infoRow.height = 22;
   const infoCell = ws.getCell('A2');
   infoCell.font = { name: 'Calibri', size: 10, color: { argb: 'FF64748B' } };
@@ -1778,7 +1779,7 @@ export async function exportExpensesToExcel(
     // Section Title
     const secRow = sheet.addRow([title]);
     const startRowIdx = sheet.rowCount;
-    sheet.mergeCells(`A${startRowIdx}:H${startRowIdx}`);
+    sheet.mergeCells(`A${startRowIdx}:I${startRowIdx}`);
     secRow.height = 28;
     const secCell = sheet.getCell(`A${startRowIdx}`);
     secCell.font = { name: 'Calibri', bold: true, size: 11, color: { argb: 'FFFFFFFF' } };
@@ -1794,6 +1795,7 @@ export async function exportExpensesToExcel(
       'نرخی گۆڕینەوە / سەرف',
       'بەروار',
       'دراوە لەلایەن',
+      'نێردراوە بۆ',
       'تێبینی و پسوولە',
     ];
     const headRow = sheet.addRow(headers);
@@ -1807,9 +1809,9 @@ export async function exportExpensesToExcel(
     }
 
     if (tableExpenses.length === 0) {
-      const emptyRow = sheet.addRow(['هیچ خەرجییەک لەم بەشەدا تۆمار نەکراوە', '', '', '', '', '', '', '']);
+      const emptyRow = sheet.addRow(['هیچ خەرجییەک لەم بەشەدا تۆمار نەکراوە', '', '', '', '', '', '', '', '']);
       const emptyRowIdx = sheet.rowCount;
-      sheet.mergeCells(`A${emptyRowIdx}:H${emptyRowIdx}`);
+      sheet.mergeCells(`A${emptyRowIdx}:I${emptyRowIdx}`);
       emptyRow.height = 24;
       const emptyCell = sheet.getCell(`A${emptyRowIdx}`);
       emptyCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
@@ -1837,6 +1839,7 @@ export async function exportExpensesToExcel(
           rate > 0 ? rate : '—',
           item.date || '—',
           payer,
+          item.sentTo || '—',
           item.notes || '',
         ]);
         row.height = 24;
@@ -1849,7 +1852,7 @@ export async function exportExpensesToExcel(
         for (let c = 1; c <= headers.length; c++) {
           const cell = row.getCell(c);
           cell.border = thinBorder;
-          if ([1, 3, 4, 5, 6, 7].includes(c)) {
+          if ([1, 3, 4, 5, 6, 7, 8].includes(c)) {
             cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
           } else {
             cell.alignment = { horizontal: 'right', vertical: 'middle', wrapText: true };
@@ -1870,6 +1873,7 @@ export async function exportExpensesToExcel(
       '—',
       '—',
       '—',
+      '—',
       '',
     ]);
     const totalRowIdx = sheet.rowCount;
@@ -1880,7 +1884,7 @@ export async function exportExpensesToExcel(
     for (let c = 1; c <= headers.length; c++) {
       const cell = totalRow.getCell(c);
       cell.border = thinBorder;
-      if ([3, 4, 5, 6, 7].includes(c)) {
+      if ([3, 4, 5, 6, 7, 8].includes(c)) {
         cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
       } else {
         cell.alignment = { horizontal: 'right', vertical: 'middle', wrapText: true };
@@ -1925,6 +1929,7 @@ export async function exportExpensesToExcel(
     '—',
     '—',
     '—',
+    '—',
     `ئێران: $${totalIranUSD.toLocaleString()} | عێراق: $${totalIraqUSD.toLocaleString()}`,
   ]);
   const grandTotalRowIdx = ws.rowCount;
@@ -1932,10 +1937,10 @@ export async function exportExpensesToExcel(
   grandTotalRow.height = 34;
   grandTotalRow.font = { name: 'Calibri', bold: true, size: 11.5, color: { argb: 'FF065F46' } };
   grandTotalRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } }; // Light Emerald
-  for (let c = 1; c <= 8; c++) {
+  for (let c = 1; c <= 9; c++) {
     const cell = grandTotalRow.getCell(c);
     cell.border = thinBorder;
-    if ([3, 4, 5, 6, 7].includes(c)) {
+    if ([3, 4, 5, 6, 7, 8].includes(c)) {
       cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     } else {
       cell.alignment = { horizontal: 'right', vertical: 'middle', wrapText: true };

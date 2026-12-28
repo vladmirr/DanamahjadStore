@@ -39,6 +39,7 @@ export interface PopcornExpense {
   exchangeRate?: number; // نرخی گۆڕینەوە (وەک: 265000 تمەن بۆ $1)
   date: string; // بەروار
   paidBy: 'me' | 'partner' | 'shared'; // کێ پارەکەی داوە
+  sentTo?: string; // نێردراوە بۆ کێ؟
   notes?: string; // تێبینی
 }
 

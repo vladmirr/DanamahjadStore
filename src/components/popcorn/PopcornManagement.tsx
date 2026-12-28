@@ -65,6 +65,9 @@ import {
   loadLocalTruckSenders,
   saveTruckSenderToCloud,
   subscribeToCloudTruckSenders,
+  loadLocalExpenseRecipients,
+  saveExpenseRecipientToCloud,
+  subscribeToCloudExpenseRecipients,
   normalizeSenderName,
   dedupeSenders,
 } from '../../services/popcornStorage';
@@ -182,6 +185,7 @@ export const PopcornManagement: React.FC = () => {
   // Whenever active transaction changes, ensure completed transactions open locked by default
   useEffect(() => {
     setIsEditingUnlocked(false);
+    setSelectedRecipientFilter('');
   }, [activeTransaction?.id, selectedTransactionId]);
 
   // Form: Truck
@@ -207,10 +211,23 @@ export const PopcornManagement: React.FC = () => {
         setIsSenderDropdownOpen(false);
         setSenderHighlightIndex(-1);
       }
+      if (recipientComboboxRef.current && !recipientComboboxRef.current.contains(event.target as Node)) {
+        setIsRecipientDropdownOpen(false);
+        setRecipientHighlightIndex(-1);
+      }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+
+  // Auto-remembered Expense Recipients ("نێردراوە بۆ کێ؟") synced via Firestore
+  const [savedExpenseRecipients, setSavedExpenseRecipients] = useState<string[]>(() =>
+    loadLocalExpenseRecipients()
+  );
+  const [isRecipientDropdownOpen, setIsRecipientDropdownOpen] = useState(false);
+  const [recipientHighlightIndex, setRecipientHighlightIndex] = useState(-1);
+  const [selectedRecipientFilter, setSelectedRecipientFilter] = useState<string>('');
+  const recipientComboboxRef = useRef<HTMLDivElement>(null);
 
   // Form: Expense
   const [expenseForm, setExpenseForm] = useState({
@@ -222,6 +239,7 @@ export const PopcornManagement: React.FC = () => {
     exchangeRate: '',
     date: new Date().toISOString().split('T')[0],
     paidBy: 'me' as 'me' | 'partner' | 'shared',
+    sentTo: '',
     notes: '',
   });
 
@@ -281,12 +299,17 @@ export const PopcornManagement: React.FC = () => {
       setSavedTruckSenders(senders);
     });
 
+    const unsubscribeRecipients = subscribeToCloudExpenseRecipients((recipients) => {
+      setSavedExpenseRecipients(recipients);
+    });
+
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
     return () => {
       unsubscribe();
       unsubscribeSenders();
+      unsubscribeRecipients();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
@@ -575,10 +598,101 @@ export const PopcornManagement: React.FC = () => {
     });
   }, [trucks, truckSearch]);
 
+  // Combine Firestore-remembered expense recipients + any sentTo already present on expenses
+  const allExpenseRecipients = useMemo(() => {
+    const fromExpenses: string[] = [];
+    for (const trans of store.transactions || []) {
+      for (const ex of trans.expenses || []) {
+        if (ex.sentTo) fromExpenses.push(ex.sentTo);
+      }
+    }
+    return dedupeSenders([...savedExpenseRecipients, ...fromExpenses]);
+  }, [savedExpenseRecipients, store.transactions]);
+
+  const filteredExpenseRecipients = useMemo(() => {
+    const query = normalizeSenderName(expenseForm.sentTo).toLowerCase();
+    if (!query) return allExpenseRecipients;
+    return allExpenseRecipients.filter((name) => name.toLowerCase().includes(query));
+  }, [allExpenseRecipients, expenseForm.sentTo]);
+
+  const isNewRecipientTyped = useMemo(() => {
+    const cleaned = normalizeSenderName(expenseForm.sentTo);
+    if (!cleaned) return false;
+    return !allExpenseRecipients.some((name) => name.toLowerCase() === cleaned.toLowerCase());
+  }, [allExpenseRecipients, expenseForm.sentTo]);
+
+  // Group all expenses in the current deal by recipient ("نێردراوە بۆ کێ؟") for live total summary
+  const expenseRecipientSummary = useMemo(() => {
+    const groups = new Map<
+      string,
+      {
+        name: string;
+        totalUSD: number;
+        totalIranToman: number;
+        totalIraqIQD: number;
+        count: number;
+        isUnspecified: boolean;
+      }
+    >();
+
+    let rawGrandTotalUSD = 0;
+
+    for (const ex of expenses) {
+      const usd = Number(ex.amountUSD) || 0;
+      const local = Number(ex.amountLocal) || 0;
+      rawGrandTotalUSD += usd;
+
+      const cleaned = normalizeSenderName(ex.sentTo || '');
+      const isUnspecified = !cleaned;
+      const displayName = isUnspecified ? 'دیاری نەکراوە' : cleaned;
+      const key = isUnspecified ? '__unspecified__' : cleaned.toLowerCase();
+
+      const existing = groups.get(key);
+      if (existing) {
+        existing.totalUSD += usd;
+        if (ex.region === 'iran') existing.totalIranToman += local;
+        if (ex.region === 'iraq') existing.totalIraqIQD += local;
+        existing.count += 1;
+      } else {
+        groups.set(key, {
+          name: displayName,
+          totalUSD: usd,
+          totalIranToman: ex.region === 'iran' ? local : 0,
+          totalIraqIQD: ex.region === 'iraq' ? local : 0,
+          count: 1,
+          isUnspecified,
+        });
+      }
+    }
+
+    const items = Array.from(groups.values())
+      .map((entry) => ({
+        ...entry,
+        totalUSD: parseFloat(entry.totalUSD.toFixed(2)),
+        totalIranToman: Math.round(entry.totalIranToman),
+        totalIraqIQD: Math.round(entry.totalIraqIQD),
+      }))
+      .sort((a, b) => {
+        if (a.isUnspecified !== b.isUnspecified) return a.isUnspecified ? 1 : -1;
+        return b.totalUSD - a.totalUSD;
+      });
+
+    return {
+      items,
+      grandTotalUSD: parseFloat(rawGrandTotalUSD.toFixed(2)),
+      grandTotalCount: expenses.length,
+    };
+  }, [expenses]);
+
   const filteredExpenses = useMemo(() => {
-    if (activeExpenseTab === 'all') return expenses;
-    return expenses.filter((e) => e.region === activeExpenseTab);
-  }, [expenses, activeExpenseTab]);
+    let list = activeExpenseTab === 'all' ? expenses : expenses.filter((e) => e.region === activeExpenseTab);
+    if (selectedRecipientFilter) {
+      list = list.filter(
+        (e) => normalizeSenderName(e.sentTo || '').toLowerCase() === selectedRecipientFilter.toLowerCase()
+      );
+    }
+    return list;
+  }, [expenses, activeExpenseTab, selectedRecipientFilter]);
 
   // ----------------------------------------------------
   // TRANSACTION HANDLERS
@@ -879,8 +993,11 @@ export const PopcornManagement: React.FC = () => {
       exchangeRate: '',
       date: new Date().toISOString().split('T')[0],
       paidBy: 'me',
+      sentTo: '',
       notes: '',
     });
+    setIsRecipientDropdownOpen(false);
+    setRecipientHighlightIndex(-1);
     setIsExpenseModalOpen(true);
   };
 
@@ -899,8 +1016,11 @@ export const PopcornManagement: React.FC = () => {
       exchangeRate: expense.exchangeRate ? String(expense.exchangeRate) : '',
       date: expense.date,
       paidBy: expense.paidBy,
+      sentTo: expense.sentTo || '',
       notes: expense.notes || '',
     });
+    setIsRecipientDropdownOpen(false);
+    setRecipientHighlightIndex(-1);
     setIsExpenseModalOpen(true);
   };
 
@@ -919,6 +1039,13 @@ export const PopcornManagement: React.FC = () => {
     const local = expenseForm.amountLocal ? Number(expenseForm.amountLocal) : 0;
     const exRate = expenseForm.exchangeRate ? Number(expenseForm.exchangeRate) : 0;
     const expNotes = expenseForm.notes.trim() || '';
+    const recipientName = normalizeSenderName(expenseForm.sentTo);
+
+    // Auto-remember recipient name locally & in Firestore for instant multi-device sync
+    if (recipientName) {
+      setSavedExpenseRecipients((prev) => dedupeSenders([...prev, recipientName]));
+      saveExpenseRecipientToCloud(recipientName).catch(() => {});
+    }
 
     updateActiveTransaction((current) => {
       let updatedExpenses: PopcornExpense[];
@@ -935,6 +1062,7 @@ export const PopcornManagement: React.FC = () => {
                 exchangeRate: exRate,
                 date: expenseForm.date,
                 paidBy: expenseForm.paidBy,
+                sentTo: recipientName,
                 notes: expNotes,
               }
             : ex
@@ -950,6 +1078,7 @@ export const PopcornManagement: React.FC = () => {
           exchangeRate: exRate,
           date: expenseForm.date,
           paidBy: expenseForm.paidBy,
+          sentTo: recipientName,
           notes: expNotes,
         };
         updatedExpenses = [newExpense, ...current.expenses];
@@ -960,6 +1089,8 @@ export const PopcornManagement: React.FC = () => {
       };
     });
 
+    setIsRecipientDropdownOpen(false);
+    setRecipientHighlightIndex(-1);
     setIsExpenseModalOpen(false);
     playSound('success');
   };
@@ -2218,13 +2349,14 @@ ${
                             <th className="py-3 px-4 font-semibold whitespace-nowrap">بڕ بە دۆلار ($)</th>
                             <th className="py-3 px-4 font-semibold whitespace-nowrap">بەروار</th>
                             <th className="py-3 px-4 font-semibold whitespace-nowrap">دراوە لەلایەن</th>
+                            <th className="py-3 px-4 font-semibold whitespace-nowrap">نێردراوە بۆ</th>
                             <th className="py-3 px-4 font-semibold text-center whitespace-nowrap">کردارەکان</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-white/[0.04]">
                           {filteredExpenses.length === 0 ? (
                             <tr>
-                              <td colSpan={5} className="py-10 text-center text-neutral-500">
+                              <td colSpan={6} className="py-10 text-center text-neutral-500">
                                 هیچ خەرجییەک بۆ ئەم بەشە تۆمار نەکراوە!
                               </td>
                             </tr>
@@ -2283,6 +2415,16 @@ ${
                                         : 'هاوبەش'}
                                     </span>
                                   </td>
+                                  <td className="py-3 px-4 whitespace-nowrap">
+                                    {expense.sentTo ? (
+                                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/10 border border-cyan-500/25 text-cyan-300 font-medium text-[11px]">
+                                        <UserCheck className="w-3 h-3 text-cyan-400 shrink-0" />
+                                        <span>{expense.sentTo}</span>
+                                      </span>
+                                    ) : (
+                                      <span className="text-neutral-500">—</span>
+                                    )}
+                                  </td>
                                   <td className="py-3 px-4 text-center whitespace-nowrap">
                                     <div className="flex items-center justify-center gap-1.5">
                                       {isLocked ? (
@@ -2317,6 +2459,100 @@ ${
                       </table>
                     </div>
                   </div>
+
+                  {/* Expense Recipient Summary (کۆی پارەی نێردراو بەپێی کەسەکان) */}
+                  {expenses.length > 0 && (
+                    <div className="expense-recipient-summary p-3.5 sm:p-4 rounded-xl space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-white/[0.07]">
+                        <div className="flex items-center gap-2">
+                          <div className="p-1.5 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 shrink-0">
+                            <UserCheck className="w-3.5 h-3.5" />
+                          </div>
+                          <div>
+                            <h4 className="text-xs sm:text-sm font-bold text-white">
+                              کۆی پارەی نێردراو بەپێی کەسەکان
+                            </h4>
+                            <p className="text-[10px] text-slate-400">
+                              کۆی گشتی خەرجییە تۆمارکراوەکان بۆ هەر وەرگرێک لەم مامەڵەیەدا
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs font-numeric">
+                          <span className="text-slate-300 font-medium">کۆی گشتی:</span>
+                          <span className="font-extrabold text-amber-400">
+                            {formatUSD(expenseRecipientSummary.grandTotalUSD)}
+                          </span>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-white/[0.06] text-slate-300 border border-white/10">
+                            {expenseRecipientSummary.grandTotalCount} خەرجی
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        {expenseRecipientSummary.items.map((item) => {
+                          const isActiveFilter =
+                            !item.isUnspecified &&
+                            selectedRecipientFilter.toLowerCase() === item.name.toLowerCase();
+
+                          return (
+                            <button
+                              key={item.isUnspecified ? '__unspecified__' : item.name}
+                              type="button"
+                              onClick={() => {
+                                if (item.isUnspecified) return;
+                                setSelectedRecipientFilter(isActiveFilter ? '' : item.name);
+                              }}
+                              title={
+                                item.isUnspecified
+                                  ? 'خەرجییەکانی بێ ناوی وەرگر'
+                                  : isActiveFilter
+                                  ? 'لابردنی فلتەری وەرگر'
+                                  : `فلتەرکردنی خەرجییەکانی ${item.name}`
+                              }
+                              className={`expense-recipient-pill flex items-center justify-between gap-3 px-3 py-2 rounded-xl text-xs transition-all ${
+                                item.isUnspecified ? 'opacity-80 cursor-default' : 'cursor-pointer'
+                              } ${isActiveFilter ? 'is-active' : ''}`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`font-bold truncate ${
+                                    item.isUnspecified ? 'text-slate-400' : 'text-white'
+                                  }`}
+                                >
+                                  {item.name}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium font-numeric bg-white/[0.06] text-slate-300 border border-white/10 shrink-0">
+                                  {item.count} خەرجی
+                                </span>
+                              </div>
+
+                              <div className="text-left">
+                                <span
+                                  className={`font-extrabold font-numeric whitespace-nowrap block ${
+                                    item.isUnspecified ? 'text-amber-300' : 'text-emerald-400'
+                                  }`}
+                                >
+                                  {formatUSD(item.totalUSD)}
+                                </span>
+                                {(item.totalIranToman > 0 || item.totalIraqIQD > 0) && (
+                                  <span className="text-[10px] text-slate-400 font-numeric whitespace-nowrap block">
+                                    {item.totalIranToman > 0
+                                      ? `${formatNumber(item.totalIranToman)} تمەن`
+                                      : ''}
+                                    {item.totalIranToman > 0 && item.totalIraqIQD > 0 ? ' • ' : ''}
+                                    {item.totalIraqIQD > 0
+                                      ? `${formatNumber(item.totalIraqIQD)} د.ع`
+                                      : ''}
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Calculate with Partner Waterfall (1 Col - Minimalist Dark) */}
@@ -3424,6 +3660,151 @@ ${
                       className="w-full bg-[#050505] border border-white/10 rounded-xl px-3 py-2 text-white font-numeric focus:outline-none focus:border-white/30"
                     />
                   </div>
+                </div>
+
+                {/* Sent To / Recipient (Auto-Remembering Combobox) */}
+                <div ref={recipientComboboxRef} className="relative">
+                  <label className="block text-neutral-300 font-semibold mb-1">
+                    نێردراوە بۆ کێ؟
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      autoComplete="off"
+                      placeholder="ناوی وەرگر هەڵبژێرە یان بنووسە..."
+                      value={expenseForm.sentTo}
+                      onFocus={() => setIsRecipientDropdownOpen(true)}
+                      onClick={() => setIsRecipientDropdownOpen(true)}
+                      onChange={(e) => {
+                        setExpenseForm({ ...expenseForm, sentTo: e.target.value });
+                        setIsRecipientDropdownOpen(true);
+                        setRecipientHighlightIndex(-1);
+                      }}
+                      onKeyDown={(e) => {
+                        if (!isRecipientDropdownOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+                          setIsRecipientDropdownOpen(true);
+                          return;
+                        }
+                        if (e.key === 'ArrowDown') {
+                          e.preventDefault();
+                          if (filteredExpenseRecipients.length > 0) {
+                            setRecipientHighlightIndex((prev) =>
+                              prev < filteredExpenseRecipients.length - 1 ? prev + 1 : 0
+                            );
+                          }
+                        } else if (e.key === 'ArrowUp') {
+                          e.preventDefault();
+                          if (filteredExpenseRecipients.length > 0) {
+                            setRecipientHighlightIndex((prev) =>
+                              prev > 0 ? prev - 1 : filteredExpenseRecipients.length - 1
+                            );
+                          }
+                        } else if (
+                          e.key === 'Enter' &&
+                          isRecipientDropdownOpen &&
+                          recipientHighlightIndex >= 0 &&
+                          filteredExpenseRecipients[recipientHighlightIndex]
+                        ) {
+                          e.preventDefault();
+                          setExpenseForm({
+                            ...expenseForm,
+                            sentTo: filteredExpenseRecipients[recipientHighlightIndex],
+                          });
+                          setIsRecipientDropdownOpen(false);
+                          setRecipientHighlightIndex(-1);
+                        } else if (e.key === 'Escape') {
+                          setIsRecipientDropdownOpen(false);
+                          setRecipientHighlightIndex(-1);
+                        }
+                      }}
+                      className="w-full bg-[#050505] border border-white/10 rounded-xl pr-3 pl-8 py-2 text-white placeholder-neutral-500 focus:outline-none focus:border-cyan-500/50 transition-colors"
+                    />
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={() => setIsRecipientDropdownOpen((prev) => !prev)}
+                      className="absolute left-2 top-1/2 -translate-y-1/2 p-1 text-neutral-400 hover:text-white transition-colors cursor-pointer"
+                      aria-label="کردنەوەی لیستی وەرگرەکان"
+                    >
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                          isRecipientDropdownOpen ? 'rotate-180 text-cyan-400' : ''
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {/* Floating Glassmorphic Auto-Remember Recipient Dropdown */}
+                  <AnimatePresence>
+                    {isRecipientDropdownOpen && (
+                      <motion.div
+                        initial={{ opacity: 0, y: -6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        transition={{ duration: 0.15 }}
+                        className="sender-combobox-dropdown absolute right-0 left-0 top-full mt-1.5 rounded-xl p-1.5 z-30 max-h-48 overflow-y-auto custom-combobox-scrollbar"
+                      >
+                        {filteredExpenseRecipients.length > 0 ? (
+                          <div className="space-y-0.5">
+                            {filteredExpenseRecipients.map((recipient, idx) => {
+                              const isSelected =
+                                normalizeSenderName(expenseForm.sentTo).toLowerCase() ===
+                                recipient.toLowerCase();
+                              const isHighlighted = idx === recipientHighlightIndex;
+                              return (
+                                <button
+                                  key={recipient}
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    setExpenseForm({ ...expenseForm, sentTo: recipient });
+                                    setIsRecipientDropdownOpen(false);
+                                    setRecipientHighlightIndex(-1);
+                                  }}
+                                  className={`sender-combobox-option w-full text-right px-2.5 py-2 rounded-lg text-xs flex items-center justify-between gap-2 cursor-pointer ${
+                                    isSelected || isHighlighted
+                                      ? 'is-active text-white font-semibold'
+                                      : 'text-neutral-300'
+                                  }`}
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <UserCheck className="w-3 h-3 text-cyan-400/85 shrink-0" />
+                                    <span className="truncate">{recipient}</span>
+                                  </span>
+                                  {isSelected && <Check className="w-3.5 h-3.5 text-cyan-400 shrink-0" />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : !isNewRecipientTyped ? (
+                          <div className="px-2.5 py-2.5 text-[11px] text-neutral-400 text-center">
+                            هیچ وەرگرێک تۆمار نەکراوە — ناوێک بنووسە بۆ پاشەکەوتکردنی خۆکار
+                          </div>
+                        ) : null}
+
+                        {isNewRecipientTyped && (
+                          <button
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              setExpenseForm({
+                                ...expenseForm,
+                                sentTo: normalizeSenderName(expenseForm.sentTo),
+                              });
+                              setIsRecipientDropdownOpen(false);
+                              setRecipientHighlightIndex(-1);
+                            }}
+                            className="w-full text-right mt-1 px-2.5 py-2 rounded-lg bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/25 text-cyan-300 text-[11px] font-medium flex items-center gap-1.5 cursor-pointer transition-colors"
+                          >
+                            <Plus className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                            <span className="truncate">
+                              زیادکردنی «{normalizeSenderName(expenseForm.sentTo)}» (خۆکارانە پاشەکەوت دەبێت)
+                            </span>
+                          </button>
+                        )}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
 
                 {/* Notes */}

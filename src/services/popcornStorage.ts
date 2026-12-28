@@ -21,6 +21,7 @@ import {
 export const POPCORN_STORAGE_KEY = 'floderm_popcorn_multitrans_v1';
 export const POPCORN_DELETED_KEY = 'floderm_popcorn_deleted_ids_v1';
 export const POPCORN_TRUCK_SENDERS_KEY = 'floderm_popcorn_truck_senders_v1';
+export const POPCORN_EXPENSE_RECIPIENTS_KEY = 'floderm_popcorn_expense_recipients_v1';
 
 /**
  * Retrieve the set of locally tombstoned / deleted transaction IDs
@@ -885,6 +886,96 @@ export function subscribeToCloudTruckSenders(
     return unsubscribe;
   } catch (error) {
     console.warn('Error setting up truckSenders listener:', error);
+    return () => {};
+  }
+}
+
+// ----------------------------------------------------
+// EXPENSE RECIPIENTS (نێردراوە بۆ کێ؟) — AUTO-REMEMBER & REAL-TIME SYNC
+// ----------------------------------------------------
+export function loadLocalExpenseRecipients(): string[] {
+  try {
+    const raw = localStorage.getItem(POPCORN_EXPENSE_RECIPIENTS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return dedupeSenders(parsed);
+      }
+    }
+  } catch (e) {
+    console.error('Failed to load local expense recipients:', e);
+  }
+  return [];
+}
+
+export function saveLocalExpenseRecipients(recipients: string[]): void {
+  try {
+    localStorage.setItem(
+      POPCORN_EXPENSE_RECIPIENTS_KEY,
+      JSON.stringify(dedupeSenders(recipients))
+    );
+  } catch (e) {
+    console.error('Failed to save local expense recipients:', e);
+  }
+}
+
+/**
+ * Persist an expense recipient name to local cache + Firestore (settings/expenseRecipients) using arrayUnion
+ */
+export async function saveExpenseRecipientToCloud(recipientName: string): Promise<boolean> {
+  const cleaned = normalizeSenderName(recipientName);
+  if (!cleaned) return false;
+
+  const existingLocal = loadLocalExpenseRecipients();
+  const merged = dedupeSenders([...existingLocal, cleaned]);
+  saveLocalExpenseRecipients(merged);
+
+  try {
+    const docRef = doc(db, 'settings', 'expenseRecipients');
+    await setDoc(
+      docRef,
+      {
+        names: arrayUnion(cleaned),
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+    return true;
+  } catch (error) {
+    console.error('Failed to save expense recipient to Firestore:', error);
+    return false;
+  }
+}
+
+/**
+ * Subscribe in real time to Firestore settings/expenseRecipients for multi-device sync
+ */
+export function subscribeToCloudExpenseRecipients(
+  onRecipients: (recipients: string[]) => void
+): () => void {
+  try {
+    const docRef = doc(db, 'settings', 'expenseRecipients');
+    const unsubscribe = onSnapshot(
+      docRef,
+      (snap) => {
+        const local = loadLocalExpenseRecipients();
+        if (snap.exists()) {
+          const data = snap.data();
+          const cloudNames = Array.isArray(data?.names) ? data.names : [];
+          const merged = dedupeSenders([...cloudNames, ...local]);
+          saveLocalExpenseRecipients(merged);
+          onRecipients(merged);
+        } else if (local.length > 0) {
+          onRecipients(local);
+        }
+      },
+      (error) => {
+        console.warn('Firestore expenseRecipients subscription warning:', error);
+      }
+    );
+    return unsubscribe;
+  } catch (error) {
+    console.warn('Error setting up expenseRecipients listener:', error);
     return () => {};
   }
 }
