@@ -3,13 +3,7 @@ import { saveAs } from 'file-saver';
 import { Product, Sale, PaymentVoucher, CustomerDebtSummary } from '../types';
 import { PopcornProjectData, PopcornTransaction, PopcornTruck, PopcornExpense, PopcornStoreState } from '../types/popcorn';
 import { loadLocalPopcornData, loadLocalPopcornStore, DEFAULT_TRANSACTION, fetchAllCloudTransactions } from '../services/popcornStorage';
-import {
-  formatShortDate,
-  roundPrecision,
-  sumExactDecimals,
-  subtractExactDecimals,
-  getExcelNumFmtForRaw,
-} from './formatters';
+import { formatShortDate, roundPrecision } from './formatters';
 
 interface ExportOptions {
   customerName?: string;
@@ -890,12 +884,11 @@ function renderSinglePopcornWorksheet(
     trkHeadRow.getCell(c).border = thinBorder;
   }
 
-  const truckTonsList: Array<number | string> = [];
+  let totalTruckTons = 0;
 
   trucks.forEach((t) => {
     const tons = Number(t.tonsCarried) || 0;
-    const rawStr = t.tonsRaw && t.tonsRaw.trim() ? t.tonsRaw.trim() : String(tons);
-    truckTonsList.push(rawStr);
+    totalTruckTons += tons;
 
     const r = ws.addRow([
       t.plateNumber,
@@ -907,15 +900,14 @@ function renderSinglePopcornWorksheet(
       t.notes || '',
     ]);
     r.font = { size: 10 };
-    r.getCell(4).numFmt = getExcelNumFmtForRaw(rawStr);
     for (let c = 1; c <= 7; c++) {
       r.getCell(c).border = thinBorder;
     }
   });
 
   // Trucks Total Row
-  const cleanTruckTons = sumExactDecimals(truckTonsList);
-  const cleanRemTons = Math.max(0, subtractExactDecimals(totalCargoTons, cleanTruckTons));
+  const cleanTruckTons = roundPrecision(totalTruckTons, 2);
+  const cleanRemTons = Math.max(0, roundPrecision(totalCargoTons - cleanTruckTons, 2));
   const trkTotalRow = ws.addRow([
     `کۆی گشتی (${trucks.length} بارهەڵگر)`,
     '—',
@@ -927,7 +919,6 @@ function renderSinglePopcornWorksheet(
   ]);
   trkTotalRow.font = { bold: true, color: { argb: 'FF1E293B' } };
   trkTotalRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFDE68A' } };
-  trkTotalRow.getCell(4).numFmt = getExcelNumFmtForRaw(cleanTruckTons);
   for (let c = 1; c <= 7; c++) {
     trkTotalRow.getCell(c).border = thinBorder;
   }
@@ -1577,11 +1568,10 @@ export async function exportTrucksToExcel(
   }
 
   // Populate Truck Rows
-  const allTonsList: Array<number | string> = [];
+  let totalTons = 0;
   trucks.forEach((trk, idx) => {
     const tons = Number(trk.tonsCarried) || 0;
-    const rawStr = trk.tonsRaw && trk.tonsRaw.trim() ? trk.tonsRaw.trim() : String(tons);
-    allTonsList.push(rawStr);
+    totalTons += tons;
 
     const statusLabel =
       trk.status === 'delivered'
@@ -1604,7 +1594,6 @@ export async function exportTrucksToExcel(
     ]);
     row.height = 22;
     row.font = { name: 'Calibri', size: 10 };
-    row.getCell(6).numFmt = getExcelNumFmtForRaw(rawStr);
 
     if (idx % 2 === 1) {
       row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
@@ -1622,14 +1611,13 @@ export async function exportTrucksToExcel(
   });
 
   // Summary Row at Bottom
-  const exactTotalTons = sumExactDecimals(allTonsList);
   const summaryRow = ws.addRow([
     'کۆی گشتی',
     `${trucks.length} بارهەڵگر`,
     '—',
     '—',
     '—',
-    exactTotalTons,
+    roundPrecision(totalTons, 2),
     '—',
     '—',
     '—',
@@ -1638,7 +1626,6 @@ export async function exportTrucksToExcel(
   summaryRow.height = 26;
   summaryRow.font = { name: 'Calibri', bold: true, size: 11, color: { argb: 'FF0F172A' } };
   summaryRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDCFCE7' } };
-  summaryRow.getCell(6).numFmt = getExcelNumFmtForRaw(exactTotalTons);
   for (let c = 1; c <= headers.length; c++) {
     const cell = summaryRow.getCell(c);
     cell.border = thinBorder;

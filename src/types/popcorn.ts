@@ -17,8 +17,7 @@ export interface PopcornShipmentConfig {
 export interface PopcornTruck {
   id: string;
   plateNumber: string; // ژمارەی تابلۆی بارهەڵگر
-  tonsCarried: number; // بڕی بار بە تۆن (بۆ حیسابات)
-  tonsRaw?: string; // دەقی ڕاستەقینەی بڕی بار وەک چۆن نووسراوە (بۆ نموونە: "25.90", "26.584")
+  tonsCarried: number; // بڕی بار بە تۆن
   driverName: string; // ناوی شۆفێر
   sentBy?: string; // نێردراوە لەلایەن
   driverPhone?: string; // ژمارەی مۆبایل
