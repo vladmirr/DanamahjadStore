@@ -966,4 +966,94 @@ button {
   animation-delay: 0.36s;
 }
 
+/* Voice Conversation UI (گفتوگۆی ڕاستەوخۆ) */
+@keyframes aiMicPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.55), 0 0 18px rgba(16, 185, 129, 0.35);
+  }
+  70% {
+    box-shadow: 0 0 0 10px rgba(244, 63, 94, 0), 0 0 24px rgba(244, 63, 94, 0.45);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(244, 63, 94, 0), 0 0 18px rgba(16, 185, 129, 0.35);
+  }
+}
+
+.ai-mic-btn {
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #cbd5e1;
+  transition: all 0.2s ease;
+}
+
+.ai-mic-btn:hover {
+  border-color: rgba(16, 185, 129, 0.5);
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.ai-mic-btn.is-recording {
+  background: linear-gradient(135deg, rgba(244, 63, 94, 0.28), rgba(16, 185, 129, 0.22));
+  border-color: rgba(244, 63, 94, 0.85);
+  color: #fda4af;
+  animation: aiMicPulse 1.35s infinite ease-out;
+}
+
+.ai-voice-toggle-btn {
+  background: rgba(15, 23, 42, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #94a3b8;
+  transition: all 0.2s ease;
+}
+
+.ai-voice-toggle-btn:hover {
+  color: #e2e8f0;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.ai-voice-toggle-btn.is-enabled {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #6ee7b7;
+  box-shadow: 0 0 14px rgba(16, 185, 129, 0.2);
+}
+
+.ai-voice-status-bar {
+  background: rgba(9, 14, 26, 0.92);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+@keyframes aiSoundWave {
+  0%, 100% {
+    transform: scaleY(0.35);
+    opacity: 0.6;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.ai-sound-bar {
+  width: 3px;
+  height: 14px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #34d399, #22d3ee);
+  transform-origin: center;
+  animation: aiSoundWave 0.85s infinite ease-in-out;
+}
+
+.ai-sound-bar:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.ai-sound-bar:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+.ai-sound-bar:nth-child(4) {
+  animation-delay: 0.45s;
+}
+
 
