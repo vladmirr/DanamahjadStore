@@ -1,13 +1,8 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Sparkles, X, Send, Trash2, AlertCircle, Bot } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
-import {
-  loadLocalPopcornStore,
-  subscribeToCloudTransactions,
-} from '../../services/popcornStorage';
 import { PopcornTransaction } from '../../types/popcorn';
-import { buildFinancialDataSummary } from '../../utils/aiDataSummary';
+import { buildDealsDataSummary } from '../../utils/aiDataSummary';
 
 interface ChatMessage {
   id: string;
@@ -17,11 +12,16 @@ interface ChatMessage {
   timestamp: string;
 }
 
-const QUICK_STARTER_CHIPS = [
-  'کۆی قەرزی کڕیاران چەندە؟',
+interface AIChatWidgetProps {
+  transactions: PopcornTransaction[];
+  activeDealName?: string | null;
+}
+
+const DEAL_STARTER_CHIPS = [
   'هەر نێرەرێک چەند تۆن باری ناردووە؟',
   'کۆی پارەی نێردراو بۆ هەر کەسێک چەندە؟',
-  'کام کاڵایانە بڕیان کەم بووەتەوە؟',
+  'چەند تۆن بار ماوە بگات بۆ هەر مامەڵەیەک؟',
+  'کۆی خەرجییەکانی لقی ئێران و عێراق چەندە؟',
 ];
 
 /**
@@ -74,21 +74,15 @@ function FormattedMessage({ text }: { text: string }) {
   );
 }
 
-export const AIChatWidget: React.FC = () => {
-  const { products, customers, metrics } = useApp();
-
-  // Keep live Firestore popcorn transactions synced regardless of active tab
-  const [popcornTransactions, setPopcornTransactions] = useState<PopcornTransaction[]>(
-    () => loadLocalPopcornStore().transactions || []
-  );
-
-  useEffect(() => {
-    const unsubscribe = subscribeToCloudTransactions((transactions) => {
-      setPopcornTransactions(transactions);
-    });
-    return () => unsubscribe();
-  }, []);
-
+/**
+ * Deals-Only AI Financial Assistant Widget.
+ * Mounted exclusively inside PopcornManagement ("مامەڵە کردنی کاڵا"),
+ * so leaving that section immediately unmounts the button and closes the drawer.
+ */
+export const AIChatWidget: React.FC<AIChatWidgetProps> = ({
+  transactions,
+  activeDealName = null,
+}) => {
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -97,16 +91,14 @@ export const AIChatWidget: React.FC = () => {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Live pre-calculated summary built directly from current Firestore state
-  const liveDataSummary = useMemo(
+  // Scoped strictly to مامەڵە کردنی کاڵا live Firestore deals, trucks, senders, expenses & recipients
+  const liveDealsSummary = useMemo(
     () =>
-      buildFinancialDataSummary({
-        products,
-        customers,
-        metrics,
-        transactions: popcornTransactions,
+      buildDealsDataSummary({
+        transactions,
+        activeDealName,
       }),
-    [products, customers, metrics, popcornTransactions]
+    [transactions, activeDealName]
   );
 
   useEffect(() => {
@@ -144,7 +136,7 @@ export const AIChatWidget: React.FC = () => {
         body: JSON.stringify({
           message: trimmed,
           history: historyPayload,
-          dataSummary: liveDataSummary,
+          dataSummary: liveDealsSummary,
         }),
       });
 
@@ -158,7 +150,7 @@ export const AIChatWidget: React.FC = () => {
           payload?.message ||
           (response.status === 404
             ? 'خزمەتگوزاری AI (`/api/chat`) بەردەست نییە لەم ژینگەیەدا. لەسەر Vercel بە دانانی `GEMINI_API_KEY` کار دەکات.'
-            : 'نەتوانرا پەیوەندی بە یاریدەدەری زیرەکەوە بکرێت. تکایە دووبارە هەوڵ بدەرەوە.');
+            : 'نەتوانرا پەیوەندی بە یاریدەدەری مامەڵەکانەوە بکرێت. تکایە دووبارە هەوڵ بدەرەوە.');
 
         setMessages((prev) => [
           ...prev,
@@ -224,15 +216,15 @@ export const AIChatWidget: React.FC = () => {
 
   return (
     <div className="no-print">
-      {/* Floating Glowing AI Trigger Button (Bottom-Left for RTL) */}
+      {/* Floating Glowing AI Trigger Button (Bottom-Left for RTL — Deals Section Only) */}
       <motion.button
         type="button"
         whileHover={{ scale: 1.06 }}
         whileTap={{ scale: 0.94 }}
         onClick={() => setIsOpen((prev) => !prev)}
         className="ai-chat-fab fixed bottom-20 left-3.5 sm:bottom-6 sm:left-6 z-40 w-12 h-12 sm:w-14 sm:h-14 rounded-full flex items-center justify-center text-white cursor-pointer select-none"
-        title="یاریدەدەری زیرەکی کۆگا (AI)"
-        aria-label="یاریدەدەری زیرەکی کۆگا (AI)"
+        title="یاریدەدەری مامەڵە کردنی کاڵا (AI)"
+        aria-label="یاریدەدەری مامەڵە کردنی کاڵا (AI)"
         aria-expanded={isOpen}
       >
         <AnimatePresence mode="wait" initial={false}>
@@ -283,11 +275,15 @@ export const AIChatWidget: React.FC = () => {
                 </div>
                 <div className="min-w-0">
                   <h3 className="text-xs sm:text-sm font-bold text-white truncate">
-                    یاریدەدەری زیرەکی کۆگا (AI)
+                    یاریدەدەری مامەڵە کردنی کاڵا (AI)
                   </h3>
-                  <div className="flex items-center gap-1.5 text-[10px] text-emerald-400">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    <span>پەیوەستە بە داتای ڕاستەوخۆی کۆگا</span>
+                  <div className="flex items-center gap-1.5 text-[10px] text-emerald-400 truncate">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                    <span className="truncate">
+                      {activeDealName
+                        ? `مامەڵەی چالاک: ${activeDealName}`
+                        : `پەیوەستە بە داتای ڕاستەوخۆی ${transactions.length} مامەڵە`}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -323,20 +319,20 @@ export const AIChatWidget: React.FC = () => {
                   <div className="ai-bubble-assistant p-3.5 rounded-2xl text-xs text-slate-200 space-y-1.5">
                     <div className="flex items-center gap-2 text-emerald-300 font-bold">
                       <Bot className="w-4 h-4 shrink-0" />
-                      <span>سڵاو! چۆن دەتوانم یارمەتیت بدەم؟</span>
+                      <span>سڵاو! یاریدەدەری مامەڵەکان ئامادەیە</span>
                     </div>
                     <p className="text-slate-400 leading-relaxed text-[11px]">
-                      هەر پرسیارێکت هەیە دەربارەی کۆگا، قەرزی کڕیاران، تۆنی نێرەرەکان، یان خەرجییەکان بە کوردی یان ئینگلیزی لێم بپرسە.
+                      پرسیار بکە دەربارەی تۆنی بارهەڵگرەکان، نێرەرەکان، خەرجییەکانی لقی ئێران و عێراق، یان پارەی نێردراو بۆ هەر کەسێک.
                     </p>
                   </div>
 
-                  {/* Quick-Ask Starter Chips */}
+                  {/* Deal-Specific Quick-Ask Starter Chips */}
                   <div className="space-y-1.5">
                     <p className="text-[10px] font-semibold text-slate-400 px-1">
                       پرسیارە خێراکان:
                     </p>
                     <div className="flex flex-col gap-1.5">
-                      {QUICK_STARTER_CHIPS.map((chip) => (
+                      {DEAL_STARTER_CHIPS.map((chip) => (
                         <button
                           key={chip}
                           type="button"
@@ -416,7 +412,7 @@ export const AIChatWidget: React.FC = () => {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 disabled={isLoading}
-                placeholder="پرسیارەکەت بنووسە..."
+                placeholder="پرسیارێک دەربارەی مامەڵەکان بنووسە..."
                 className="flex-1 bg-[#0f1626] border border-white/10 focus:border-emerald-500/50 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none transition-colors disabled:opacity-60"
               />
               <button

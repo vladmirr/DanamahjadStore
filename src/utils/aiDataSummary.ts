@@ -1,4 +1,3 @@
-import { Product, CustomerDebtSummary, DashboardMetrics } from '../types';
 import { PopcornTransaction } from '../types/popcorn';
 import { normalizeSenderName } from '../services/popcornStorage';
 
@@ -7,98 +6,24 @@ function cleanNum(value: number): number {
   return parseFloat(n.toFixed(2));
 }
 
-export interface FinancialDataSummaryInput {
-  products: Product[];
-  customers: CustomerDebtSummary[];
-  metrics: DashboardMetrics;
+export interface DealsDataSummaryInput {
   transactions: PopcornTransaction[];
+  activeDealName?: string | null;
 }
 
 /**
- * Build a clean, compact, 100% pre-calculated JSON snapshot from live Firestore data
- * so Gemini always answers with exact numbers without hallucination.
+ * Build a clean, compact, 100% pre-calculated JSON snapshot strictly from
+ * the مامەڵە کردنی کاڵا (Commodity Deals, Trucks & Expenses) Firestore data.
+ * Excludes retail warehouse inventory, sales invoices, and customer debts.
  */
-export function buildFinancialDataSummary({
-  products = [],
-  customers = [],
-  metrics,
+export function buildDealsDataSummary({
   transactions = [],
-}: FinancialDataSummaryInput) {
-  // ------------------------------------------------------------------
-  // 1. INVENTORY SUMMARY
-  // ------------------------------------------------------------------
-  let totalCapitalIQD = 0;
-  let totalCapitalUSD = 0;
-
-  const productList = products.map((p) => {
-    const currency = p.currency === 'USD' ? 'USD' : 'IQD';
-    const availableUnits = cleanNum(p.totalUnits);
-    const unitsPerCarton = Number(p.unitsPerCarton) || 1;
-    const availableCartons = cleanNum(
-      typeof p.cartons === 'number' ? p.cartons : availableUnits / unitsPerCarton
-    );
-    const avgBuyPrice = cleanNum(p.costPricePerUnit);
-    const sellPrice = cleanNum(p.sellingPricePerUnit);
-    const itemCapital = cleanNum(availableUnits * avgBuyPrice);
-
-    if (currency === 'USD') {
-      totalCapitalUSD += itemCapital;
-    } else {
-      totalCapitalIQD += itemCapital;
-    }
-
-    return {
-      name: p.name,
-      availableCartons,
-      availableUnits,
-      avgBuyPrice,
-      sellPrice,
-      totalCapital: itemCapital,
-      minStockThreshold: Number(p.minStockThreshold) || 0,
-      currency,
-    };
-  });
-
-  const lowOrOutOfStockItems = productList
-    .filter((p) => p.availableUnits <= 0 || p.availableUnits <= p.minStockThreshold)
-    .map((p) => ({
-      name: p.name,
-      availableCartons: p.availableCartons,
-      availableUnits: p.availableUnits,
-      minStockThreshold: p.minStockThreshold,
-      status: p.availableUnits <= 0 ? 'out_of_stock' : 'low_stock',
-      currency: p.currency,
-    }));
-
-  // ------------------------------------------------------------------
-  // 2. CUSTOMER DEBTS & SALES
-  // ------------------------------------------------------------------
-  const indebtedCustomers = customers
-    .filter((c) => (Number(c.outstandingDebt) || 0) > 0 || (Number(c.outstandingDebtUSD) || 0) > 0)
-    .map((c) => ({
-      name: c.name,
-      remainingIQD: cleanNum(c.outstandingDebt),
-      remainingUSD: cleanNum(c.outstandingDebtUSD || 0),
-      totalPurchasesIQD: cleanNum(c.totalPurchases),
-      totalPurchasesUSD: cleanNum(c.totalPurchasesUSD || 0),
-      totalPaidIQD: cleanNum(c.totalPaid),
-      totalPaidUSD: cleanNum(c.totalPaidUSD || 0),
-    }))
-    .sort((a, b) => b.remainingIQD + b.remainingUSD * 1500 - (a.remainingIQD + a.remainingUSD * 1500));
-
-  const totalRemainingDebtIQD = cleanNum(
-    metrics?.totalOutstandingDebt ??
-      customers.reduce((acc, c) => acc + (Number(c.outstandingDebt) || 0), 0)
-  );
-  const totalRemainingDebtUSD = cleanNum(
-    metrics?.totalOutstandingDebtUSD ??
-      customers.reduce((acc, c) => acc + (Number(c.outstandingDebtUSD) || 0), 0)
-  );
-
-  // ------------------------------------------------------------------
-  // 3. DEALS, TRUCKS, SENDERS & EXPENSES/RECIPIENTS
-  // ------------------------------------------------------------------
-  const overallSenderMap = new Map<string, { sender: string; totalTons: number; truckCount: number }>();
+  activeDealName = null,
+}: DealsDataSummaryInput) {
+  const overallSenderMap = new Map<
+    string,
+    { sender: string; totalTons: number; truckCount: number }
+  >();
   const overallRecipientMap = new Map<
     string,
     {
@@ -112,18 +37,29 @@ export function buildFinancialDataSummary({
 
   let overallIranExpensesUSD = 0;
   let overallIraqExpensesUSD = 0;
+  let overallPlannedTons = 0;
+  let overallArrivedTons = 0;
+  let overallTrucksCount = 0;
 
-  const dealsList = transactions.map((trans) => {
+  const deals = transactions.map((trans) => {
     const dealTrucks = Array.isArray(trans.trucks) ? trans.trucks : [];
     const dealExpenses = Array.isArray(trans.expenses) ? trans.expenses : [];
+    const isCompleted = trans.status === 'completed';
 
-    // Group trucks by sender for this deal
-    const dealSenderMap = new Map<string, { sender: string; totalTons: number; truckCount: number }>();
-    let totalTruckTons = 0;
+    const totalTons = cleanNum(trans.config?.totalTons || 0);
+    const buyPricePerTonUSD = cleanNum(trans.config?.buyPricePerTonUSD || 0);
+    const sellPricePerTonUSD = cleanNum(trans.config?.sellingPricePerTonUSD || 0);
 
-    for (const trk of dealTrucks) {
-      const tons = Number(trk.tonsCarried) || 0;
-      totalTruckTons += tons;
+    // Group trucks by sender ("نێردراوە لەلایەن") for this deal
+    const dealSenderMap = new Map<
+      string,
+      { sender: string; totalTons: number; truckCount: number }
+    >();
+    let sumTruckTons = 0;
+
+    const trucksDetailed = dealTrucks.map((trk) => {
+      const tons = cleanNum(trk.tonsCarried || 0);
+      sumTruckTons += tons;
 
       const cleanedSender = normalizeSenderName(trk.sentBy || '');
       const senderLabel = cleanedSender || 'دیاری نەکراوە';
@@ -144,21 +80,46 @@ export function buildFinancialDataSummary({
       } else {
         overallSenderMap.set(senderKey, { sender: senderLabel, totalTons: tons, truckCount: 1 });
       }
-    }
 
-    // Group expenses by branch & recipient for this deal
+      return {
+        plateNumber: trk.plateNumber || '',
+        driverName: trk.driverName || '',
+        tons,
+        dispatchDate: trk.dispatchDate || '',
+        destination: trk.destination || '',
+        sentBy: senderLabel,
+        notes: trk.notes || '',
+      };
+    });
+
+    const arrivedTons = cleanNum(sumTruckTons > 0 ? sumTruckTons : isCompleted ? totalTons : 0);
+    const remainingTons = cleanNum(Math.max(0, totalTons - arrivedTons));
+
+    overallPlannedTons += totalTons;
+    overallArrivedTons += arrivedTons;
+    overallTrucksCount += dealTrucks.length;
+
+    // Group expenses by branch & recipient ("نێردراوە بۆ کێ؟") for this deal
     let dealIranUSD = 0;
     let dealIraqUSD = 0;
     const dealRecipientMap = new Map<
       string,
-      { recipient: string; totalUSD: number; expenseCount: number }
+      {
+        recipient: string;
+        totalUSD: number;
+        totalIranToman: number;
+        totalIraqIQD: number;
+        expenseCount: number;
+      }
     >();
 
-    for (const ex of dealExpenses) {
-      const usd = Number(ex.amountUSD) || 0;
+    const expensesDetailed = dealExpenses.map((ex) => {
+      const usd = cleanNum(ex.amountUSD || 0);
       const local = Number(ex.amountLocal) || 0;
+      const exchangeRate = Number(ex.exchangeRate) || 0;
+      const isIran = ex.region === 'iran';
 
-      if (ex.region === 'iran') {
+      if (isIran) {
         dealIranUSD += usd;
         overallIranExpensesUSD += usd;
       } else {
@@ -173,50 +134,92 @@ export function buildFinancialDataSummary({
       const dealRec = dealRecipientMap.get(recipKey);
       if (dealRec) {
         dealRec.totalUSD += usd;
+        if (isIran) dealRec.totalIranToman += local;
+        else dealRec.totalIraqIQD += local;
         dealRec.expenseCount += 1;
       } else {
-        dealRecipientMap.set(recipKey, { recipient: recipLabel, totalUSD: usd, expenseCount: 1 });
+        dealRecipientMap.set(recipKey, {
+          recipient: recipLabel,
+          totalUSD: usd,
+          totalIranToman: isIran ? local : 0,
+          totalIraqIQD: !isIran ? local : 0,
+          expenseCount: 1,
+        });
       }
 
       const overallRec = overallRecipientMap.get(recipKey);
       if (overallRec) {
         overallRec.totalUSD += usd;
-        if (ex.region === 'iran') overallRec.totalIranToman += local;
-        if (ex.region === 'iraq') overallRec.totalIraqIQD += local;
+        if (isIran) overallRec.totalIranToman += local;
+        else overallRec.totalIraqIQD += local;
         overallRec.expenseCount += 1;
       } else {
         overallRecipientMap.set(recipKey, {
           recipient: recipLabel,
           totalUSD: usd,
-          totalIranToman: ex.region === 'iran' ? local : 0,
-          totalIraqIQD: ex.region === 'iraq' ? local : 0,
+          totalIranToman: isIran ? local : 0,
+          totalIraqIQD: !isIran ? local : 0,
           expenseCount: 1,
         });
       }
-    }
+
+      const paidByLabel =
+        ex.paidBy === 'partner'
+          ? 'شەریک / هاوبەش'
+          : ex.paidBy === 'me'
+          ? 'لەلایەن منەوە'
+          : 'هاوبەش';
+
+      return {
+        branch: isIran ? 'لقی ئێران (Iran)' : 'لقی عێراق (Iraq)',
+        title: ex.title || (isIran ? 'خەرجی ئێران' : 'خەرجی عێراق'),
+        amountUSD: usd,
+        amountLocal: local > 0 ? Math.round(local) : 0,
+        localCurrency: isIran ? 'تمەن' : 'دینار',
+        exchangeRate: exchangeRate > 0 ? cleanNum(exchangeRate) : 0,
+        date: ex.date || '',
+        paidBy: paidByLabel,
+        sentTo: recipLabel,
+        notes: ex.notes || '',
+      };
+    });
+
+    const tonsBySender = Array.from(dealSenderMap.values())
+      .map((s) => ({ ...s, totalTons: cleanNum(s.totalTons) }))
+      .sort((a, b) => b.totalTons - a.totalTons);
+
+    const moneySentByRecipient = Array.from(dealRecipientMap.values())
+      .map((r) => ({
+        ...r,
+        totalUSD: cleanNum(r.totalUSD),
+        totalIranToman: Math.round(r.totalIranToman),
+        totalIraqIQD: Math.round(r.totalIraqIQD),
+      }))
+      .sort((a, b) => b.totalUSD - a.totalUSD);
 
     return {
       name: trans.name,
-      status: trans.status || 'active',
-      plannedTons: cleanNum(trans.config?.totalTons || 0),
-      arrivedTons: cleanNum(totalTruckTons),
-      buyPricePerTonUSD: cleanNum(trans.config?.buyPricePerTonUSD || 0),
-      sellPricePerTonUSD: cleanNum(trans.config?.sellingPricePerTonUSD || 0),
+      status: isCompleted ? 'تەواوکراو (completed)' : 'چالاک (active)',
+      totalTons,
+      arrivedTons,
+      remainingTons,
+      buyPricePerTonUSD,
+      sellPricePerTonUSD: sellPricePerTonUSD > 0 ? sellPricePerTonUSD : null,
       hasPartner: Boolean(trans.config?.hasPartner),
-      partnerName: trans.config?.partnerName || '',
-      partnerSharePercent: Number(trans.config?.partnerSharePercent) || 0,
+      partnerName: trans.config?.hasPartner
+        ? trans.config?.partnerName || 'هاوبەش'
+        : 'بێ هاوبەش (تایبەت)',
+      partnerSharePercent: trans.config?.hasPartner
+        ? Number(trans.config?.partnerSharePercent) || 0
+        : 0,
       truckCount: dealTrucks.length,
-      tonsBySender: Array.from(dealSenderMap.values()).map((s) => ({
-        ...s,
-        totalTons: cleanNum(s.totalTons),
-      })),
+      tonsBySender,
+      trucks: trucksDetailed,
       iranExpensesUSD: cleanNum(dealIranUSD),
       iraqExpensesUSD: cleanNum(dealIraqUSD),
       totalExpensesUSD: cleanNum(dealIranUSD + dealIraqUSD),
-      moneySentByRecipient: Array.from(dealRecipientMap.values()).map((r) => ({
-        ...r,
-        totalUSD: cleanNum(r.totalUSD),
-      })),
+      moneySentByRecipient,
+      expenses: expensesDetailed,
     };
   });
 
@@ -224,7 +227,7 @@ export function buildFinancialDataSummary({
     .map((s) => ({ ...s, totalTons: cleanNum(s.totalTons) }))
     .sort((a, b) => b.totalTons - a.totalTons);
 
-  const moneySentByRecipient = Array.from(overallRecipientMap.values())
+  const overallMoneySentByRecipient = Array.from(overallRecipientMap.values())
     .map((r) => ({
       ...r,
       totalUSD: cleanNum(r.totalUSD),
@@ -235,37 +238,22 @@ export function buildFinancialDataSummary({
 
   return {
     generatedAt: new Date().toISOString(),
-    inventory: {
-      totalItems: productList.length,
-      lowOrOutOfStockCount: lowOrOutOfStockItems.length,
-      lowOrOutOfStockItems,
-      totalCapitalIQD: cleanNum(totalCapitalIQD),
-      totalCapitalUSD: cleanNum(totalCapitalUSD),
-      products: productList,
-    },
-    customersAndDebts: {
-      totalCustomers: customers.length,
-      indebtedCustomersCount: indebtedCustomers.length,
-      totalRemainingDebtIQD,
-      totalRemainingDebtUSD,
-      totalGrossSalesIQD: cleanNum(metrics?.totalGrossSales || 0),
-      totalGrossSalesUSD: cleanNum(metrics?.totalGrossSalesUSD || 0),
-      totalCashReceivedIQD: cleanNum(metrics?.totalCashReceived || 0),
-      totalCashReceivedUSD: cleanNum(metrics?.totalCashReceivedUSD || 0),
-      indebtedCustomers,
-    },
-    dealsAndTrucks: {
-      totalDeals: dealsList.length,
-      activeDealsCount: dealsList.filter((d) => d.status !== 'completed').length,
-      completedDealsCount: dealsList.filter((d) => d.status === 'completed').length,
-      overallTonsBySender,
-      deals: dealsList,
-    },
-    expensesAndRecipients: {
-      totalIranExpensesUSD: cleanNum(overallIranExpensesUSD),
-      totalIraqExpensesUSD: cleanNum(overallIraqExpensesUSD),
+    section: 'مامەڵە کردنی کاڵا (Commodity Deals, Trucks & Expenses)',
+    activeDealName: activeDealName || null,
+    totalDeals: deals.length,
+    activeDealsCount: transactions.filter((t) => t.status !== 'completed').length,
+    completedDealsCount: transactions.filter((t) => t.status === 'completed').length,
+    overallPlannedTons: cleanNum(overallPlannedTons),
+    overallArrivedTons: cleanNum(overallArrivedTons),
+    overallRemainingTons: cleanNum(Math.max(0, overallPlannedTons - overallArrivedTons)),
+    overallTrucksCount,
+    overallTonsBySender,
+    overallExpenses: {
+      iranExpensesUSD: cleanNum(overallIranExpensesUSD),
+      iraqExpensesUSD: cleanNum(overallIraqExpensesUSD),
       totalExpensesUSD: cleanNum(overallIranExpensesUSD + overallIraqExpensesUSD),
-      moneySentByRecipient,
     },
+    overallMoneySentByRecipient,
+    deals,
   };
 }

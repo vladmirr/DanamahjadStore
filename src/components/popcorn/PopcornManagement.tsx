@@ -74,6 +74,7 @@ import {
 import { formatUSD, formatNumber, roundPrecision, playSound } from '../../utils/formatters';
 import { exportPopcornToExcel, exportTrucksToExcel, exportExpensesToExcel } from '../../utils/excelExport';
 import { TiltCard } from '../common/TiltCard';
+import { AIChatWidget } from '../ai/AIChatWidget';
 import confetti from 'canvas-confetti';
 
 export const PopcornManagement: React.FC = () => {
@@ -4305,6 +4306,13 @@ ${
           </motion.div>
         )}
       </AnimatePresence>
+      {/* ====================================================
+          DEALS-ONLY AI FINANCIAL ASSISTANT (مامەڵە کردنی کاڵا ONLY)
+          ==================================================== */}
+      <AIChatWidget
+        transactions={store.transactions}
+        activeDealName={selectedTransactionId ? safeTransaction.name : null}
+      />
     </div>
   );
 };
