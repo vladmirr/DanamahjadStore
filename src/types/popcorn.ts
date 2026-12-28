@@ -19,6 +19,7 @@ export interface PopcornTruck {
   plateNumber: string; // ژمارەی تابلۆی بارهەڵگر
   tonsCarried: number; // بڕی بار بە تۆن
   driverName: string; // ناوی شۆفێر
+  sentBy?: string; // نێردراوە لەلایەن
   driverPhone?: string; // ژمارەی مۆبایل
   destination?: string; // شوێنی گەیندن / مەبەست (ئارەزوومەندانە)
   status?: 'in_transit' | 'at_border' | 'delivered'; // دۆخ

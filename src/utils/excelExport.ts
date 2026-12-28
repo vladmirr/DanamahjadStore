@@ -871,6 +871,7 @@ function renderSinglePopcornWorksheet(
   const truckHeaders = [
     'ژمارەی تابلۆی بارهەڵگر',
     'ناوی شۆفێر',
+    'نێردراوە لەلایەن',
     'بڕ بە تۆن',
     'شوێنی گەیندن / مەبەست',
     'بەرواری بارکردن',
@@ -879,7 +880,7 @@ function renderSinglePopcornWorksheet(
   const trkHeadRow = ws.addRow(truckHeaders);
   trkHeadRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
   trkHeadRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F2937' } };
-  for (let c = 1; c <= 6; c++) {
+  for (let c = 1; c <= 7; c++) {
     trkHeadRow.getCell(c).border = thinBorder;
   }
 
@@ -892,13 +893,14 @@ function renderSinglePopcornWorksheet(
     const r = ws.addRow([
       t.plateNumber,
       t.driverName,
+      t.sentBy || '—',
       tons,
       t.destination || '—',
       t.dispatchDate,
       t.notes || '',
     ]);
     r.font = { size: 10 };
-    for (let c = 1; c <= 6; c++) {
+    for (let c = 1; c <= 7; c++) {
       r.getCell(c).border = thinBorder;
     }
   });
@@ -909,6 +911,7 @@ function renderSinglePopcornWorksheet(
   const trkTotalRow = ws.addRow([
     `کۆی گشتی (${trucks.length} بارهەڵگر)`,
     '—',
+    '—',
     cleanTruckTons,
     '—',
     '—',
@@ -916,7 +919,7 @@ function renderSinglePopcornWorksheet(
   ]);
   trkTotalRow.font = { bold: true, color: { argb: 'FF1E293B' } };
   trkTotalRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFDE68A' } };
-  for (let c = 1; c <= 6; c++) {
+  for (let c = 1; c <= 7; c++) {
     trkTotalRow.getCell(c).border = thinBorder;
   }
 
@@ -1519,7 +1522,7 @@ export async function exportTrucksToExcel(
 
   // Title Banner
   const titleRow = ws.addRow([`تۆماری زانیاری شۆفێران و بارهەڵگرەکان - ${transactionName}`]);
-  ws.mergeCells('A1:I1');
+  ws.mergeCells('A1:J1');
   titleRow.height = 34;
   const titleCell = ws.getCell('A1');
   titleCell.font = { name: 'Calibri', bold: true, size: 14, color: { argb: 'FFFFFFFF' } };
@@ -1530,7 +1533,7 @@ export async function exportTrucksToExcel(
   const infoRow = ws.addRow([
     `کۆی بارهەڵگرەکان: ${trucks.length} بار | بەرواری دەرهێنان: ${new Date().toISOString().split('T')[0]}`,
   ]);
-  ws.mergeCells('A2:I2');
+  ws.mergeCells('A2:J2');
   infoRow.height = 22;
   const infoCell = ws.getCell('A2');
   infoCell.font = { name: 'Calibri', size: 10, color: { argb: 'FF64748B' } };
@@ -1544,6 +1547,7 @@ export async function exportTrucksToExcel(
     'ڕیزبەندی',
     'ژمارەی تابلۆی بارهەڵگر',
     'ناوی شۆفێر',
+    'نێردراوە لەلایەن',
     'ژمارەی مۆبایل',
     'بڕی بار (تۆن)',
     'شوێنی گەیاندن / مەبەست',
@@ -1553,13 +1557,14 @@ export async function exportTrucksToExcel(
   ];
 
   const headRow = ws.addRow(headers);
-  headRow.height = 26;
-  headRow.font = { name: 'Calibri', bold: true, size: 11, color: { argb: 'FFFFFFFF' } };
+  headRow.height = 28;
+  headRow.font = { name: 'Calibri', bold: true, size: 10.5, color: { argb: 'FFFFFFFF' } };
   headRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
-  headRow.alignment = { horizontal: 'center', vertical: 'middle' };
 
   for (let c = 1; c <= headers.length; c++) {
-    headRow.getCell(c).border = thinBorder;
+    const cell = headRow.getCell(c);
+    cell.border = thinBorder;
+    cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
   }
 
   // Populate Truck Rows
@@ -1579,6 +1584,7 @@ export async function exportTrucksToExcel(
       idx + 1,
       trk.plateNumber || '—',
       trk.driverName || '—',
+      trk.sentBy || '—',
       trk.driverPhone || '—',
       tons,
       trk.destination || 'سلێمانی',
@@ -1596,10 +1602,10 @@ export async function exportTrucksToExcel(
     for (let c = 1; c <= headers.length; c++) {
       const cell = row.getCell(c);
       cell.border = thinBorder;
-      if ([1, 2, 4, 5, 7, 8].includes(c)) {
-        cell.alignment = { horizontal: 'center', vertical: 'middle' };
+      if ([1, 2, 5, 6, 8, 9].includes(c)) {
+        cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
       } else {
-        cell.alignment = { horizontal: 'right', vertical: 'middle' };
+        cell.alignment = { horizontal: 'right', vertical: 'middle', wrapText: true };
       }
     }
   });
@@ -1608,6 +1614,7 @@ export async function exportTrucksToExcel(
   const summaryRow = ws.addRow([
     'کۆی گشتی',
     `${trucks.length} بارهەڵگر`,
+    '—',
     '—',
     '—',
     roundPrecision(totalTons, 2),
@@ -1622,25 +1629,36 @@ export async function exportTrucksToExcel(
   for (let c = 1; c <= headers.length; c++) {
     const cell = summaryRow.getCell(c);
     cell.border = thinBorder;
-    if ([1, 2, 4, 5, 7, 8].includes(c)) {
-      cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    if ([1, 2, 5, 6, 8, 9].includes(c)) {
+      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     } else {
-      cell.alignment = { horizontal: 'right', vertical: 'middle' };
+      cell.alignment = { horizontal: 'right', vertical: 'middle', wrapText: true };
     }
   }
 
-  // Auto-fit column widths
+  // Auto-fit column widths & single-page landscape print setup
   ws.columns = [
     { width: 10 },
+    { width: 20 },
+    { width: 20 },
+    { width: 18 },
+    { width: 16 },
+    { width: 14 },
     { width: 22 },
+    { width: 14 },
+    { width: 14 },
     { width: 24 },
-    { width: 18 },
-    { width: 16 },
-    { width: 24 },
-    { width: 18 },
-    { width: 16 },
-    { width: 30 },
   ];
+  ws.pageSetup = {
+    orientation: 'landscape',
+    paperSize: 9,
+    fitToPage: true,
+    fitToWidth: 1,
+    fitToHeight: ws.rowCount > 40 ? 0 : 1,
+    horizontalCentered: true,
+    margins: { left: 0.25, right: 0.25, top: 0.3, bottom: 0.3, header: 0.2, footer: 0.2 },
+    printArea: `A1:J${Math.max(1, ws.rowCount)}`,
+  };
 
   const buffer = await workbook.xlsx.writeBuffer();
   const dateStr = new Date().toISOString().split('T')[0];

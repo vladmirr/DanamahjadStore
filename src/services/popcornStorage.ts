@@ -15,10 +15,12 @@ import {
   getDoc,
   getDocs,
   deleteDoc,
+  arrayUnion,
 } from 'firebase/firestore';
 
 export const POPCORN_STORAGE_KEY = 'floderm_popcorn_multitrans_v1';
 export const POPCORN_DELETED_KEY = 'floderm_popcorn_deleted_ids_v1';
+export const POPCORN_TRUCK_SENDERS_KEY = 'floderm_popcorn_truck_senders_v1';
 
 /**
  * Retrieve the set of locally tombstoned / deleted transaction IDs
@@ -777,4 +779,112 @@ export function subscribeToCloudPopcornData(
       });
     }
   });
+}
+
+// ----------------------------------------------------
+// TRUCK SENDERS (نێردراوە لەلایەن) — AUTO-REMEMBER & REAL-TIME SYNC
+// ----------------------------------------------------
+export function normalizeSenderName(name: string): string {
+  return name.replace(/\s+/g, ' ').trim();
+}
+
+export function dedupeSenders(names: string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of names) {
+    if (typeof raw !== 'string') continue;
+    const cleaned = normalizeSenderName(raw);
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(cleaned);
+    }
+  }
+  return result;
+}
+
+export function loadLocalTruckSenders(): string[] {
+  try {
+    const raw = localStorage.getItem(POPCORN_TRUCK_SENDERS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return dedupeSenders(parsed);
+      }
+    }
+  } catch (e) {
+    console.error('Failed to load local truck senders:', e);
+  }
+  return [];
+}
+
+export function saveLocalTruckSenders(senders: string[]): void {
+  try {
+    localStorage.setItem(POPCORN_TRUCK_SENDERS_KEY, JSON.stringify(dedupeSenders(senders)));
+  } catch (e) {
+    console.error('Failed to save local truck senders:', e);
+  }
+}
+
+/**
+ * Persist a truck sender name to local cache + Firestore (settings/truckSenders) using arrayUnion
+ */
+export async function saveTruckSenderToCloud(senderName: string): Promise<boolean> {
+  const cleaned = normalizeSenderName(senderName);
+  if (!cleaned) return false;
+
+  // Update local cache immediately
+  const existingLocal = loadLocalTruckSenders();
+  const merged = dedupeSenders([...existingLocal, cleaned]);
+  saveLocalTruckSenders(merged);
+
+  try {
+    const docRef = doc(db, 'settings', 'truckSenders');
+    await setDoc(
+      docRef,
+      {
+        names: arrayUnion(cleaned),
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+    return true;
+  } catch (error) {
+    console.error('Failed to save truck sender to Firestore:', error);
+    return false;
+  }
+}
+
+/**
+ * Subscribe in real time to Firestore settings/truckSenders for multi-device sync
+ */
+export function subscribeToCloudTruckSenders(
+  onSenders: (senders: string[]) => void
+): () => void {
+  try {
+    const docRef = doc(db, 'settings', 'truckSenders');
+    const unsubscribe = onSnapshot(
+      docRef,
+      (snap) => {
+        const local = loadLocalTruckSenders();
+        if (snap.exists()) {
+          const data = snap.data();
+          const cloudNames = Array.isArray(data?.names) ? data.names : [];
+          const merged = dedupeSenders([...cloudNames, ...local]);
+          saveLocalTruckSenders(merged);
+          onSenders(merged);
+        } else if (local.length > 0) {
+          onSenders(local);
+        }
+      },
+      (error) => {
+        console.warn('Firestore truckSenders subscription warning:', error);
+      }
+    );
+    return unsubscribe;
+  } catch (error) {
+    console.warn('Error setting up truckSenders listener:', error);
+    return () => {};
+  }
 }

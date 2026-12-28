@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Truck,
@@ -40,6 +40,7 @@ import {
   AlertTriangle,
   Wifi,
   WifiOff,
+  Send,
 } from 'lucide-react';
 import {
   PopcornStoreState,
@@ -61,6 +62,11 @@ import {
   testPopcornDatabaseConnection,
   PopcornDbStatus,
   DEFAULT_TRANSACTION,
+  loadLocalTruckSenders,
+  saveTruckSenderToCloud,
+  subscribeToCloudTruckSenders,
+  normalizeSenderName,
+  dedupeSenders,
 } from '../../services/popcornStorage';
 import { formatUSD, formatNumber, roundPrecision, playSound } from '../../utils/formatters';
 import { exportPopcornToExcel, exportTrucksToExcel, exportExpensesToExcel } from '../../utils/excelExport';
@@ -183,10 +189,28 @@ export const PopcornManagement: React.FC = () => {
     plateNumber: '',
     tonsCarried: '',
     driverName: '',
+    sentBy: '',
     destination: '',
     dispatchDate: new Date().toISOString().split('T')[0],
     notes: '',
   });
+
+  // Auto-remembered Truck Senders ("نێردراوە لەلایەن") synced via Firestore
+  const [savedTruckSenders, setSavedTruckSenders] = useState<string[]>(() => loadLocalTruckSenders());
+  const [isSenderDropdownOpen, setIsSenderDropdownOpen] = useState(false);
+  const [senderHighlightIndex, setSenderHighlightIndex] = useState(-1);
+  const senderComboboxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (senderComboboxRef.current && !senderComboboxRef.current.contains(event.target as Node)) {
+        setIsSenderDropdownOpen(false);
+        setSenderHighlightIndex(-1);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   // Form: Expense
   const [expenseForm, setExpenseForm] = useState({
@@ -253,11 +277,16 @@ export const PopcornManagement: React.FC = () => {
       setDbStatus('offline');
     };
 
+    const unsubscribeSenders = subscribeToCloudTruckSenders((senders) => {
+      setSavedTruckSenders(senders);
+    });
+
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
     return () => {
       unsubscribe();
+      unsubscribeSenders();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
@@ -459,6 +488,29 @@ export const PopcornManagement: React.FC = () => {
 
   const netDueToPartner = partnerProfitShare + expensesPaidByPartner;
 
+  // Combine Firestore-remembered senders + any senders already present on existing trucks
+  const allTruckSenders = useMemo(() => {
+    const fromTrucks: string[] = [];
+    for (const trans of store.transactions || []) {
+      for (const t of trans.trucks || []) {
+        if (t.sentBy) fromTrucks.push(t.sentBy);
+      }
+    }
+    return dedupeSenders([...savedTruckSenders, ...fromTrucks]);
+  }, [savedTruckSenders, store.transactions]);
+
+  const filteredTruckSenders = useMemo(() => {
+    const query = normalizeSenderName(truckForm.sentBy).toLowerCase();
+    if (!query) return allTruckSenders;
+    return allTruckSenders.filter((name) => name.toLowerCase().includes(query));
+  }, [allTruckSenders, truckForm.sentBy]);
+
+  const isNewSenderTyped = useMemo(() => {
+    const cleaned = normalizeSenderName(truckForm.sentBy);
+    if (!cleaned) return false;
+    return !allTruckSenders.some((name) => name.toLowerCase() === cleaned.toLowerCase());
+  }, [allTruckSenders, truckForm.sentBy]);
+
   // ----------------------------------------------------
   // FILTERED TRUCKS & EXPENSES
   // ----------------------------------------------------
@@ -468,6 +520,7 @@ export const PopcornManagement: React.FC = () => {
         truckSearch === '' ||
         t.plateNumber.toLowerCase().includes(truckSearch.toLowerCase()) ||
         t.driverName.toLowerCase().includes(truckSearch.toLowerCase()) ||
+        (t.sentBy || '').toLowerCase().includes(truckSearch.toLowerCase()) ||
         (t.destination || '').toLowerCase().includes(truckSearch.toLowerCase())
       );
     });
@@ -631,10 +684,13 @@ export const PopcornManagement: React.FC = () => {
       plateNumber: '',
       tonsCarried: '',
       driverName: '',
+      sentBy: '',
       destination: '',
       dispatchDate: new Date().toISOString().split('T')[0],
       notes: '',
     });
+    setIsSenderDropdownOpen(false);
+    setSenderHighlightIndex(-1);
     setIsTruckModalOpen(true);
   };
 
@@ -648,10 +704,13 @@ export const PopcornManagement: React.FC = () => {
       plateNumber: truck.plateNumber,
       tonsCarried: String(roundPrecision(truck.tonsCarried, 2)),
       driverName: truck.driverName,
+      sentBy: truck.sentBy || '',
       destination: truck.destination || '',
       dispatchDate: truck.dispatchDate,
       notes: truck.notes || '',
     });
+    setIsSenderDropdownOpen(false);
+    setSenderHighlightIndex(-1);
     setIsTruckModalOpen(true);
   };
 
@@ -669,6 +728,13 @@ export const PopcornManagement: React.FC = () => {
     const tons = roundPrecision(Number(truckForm.tonsCarried) || 0, 2);
     const dest = truckForm.destination.trim() || '';
     const truckNotes = truckForm.notes.trim() || '';
+    const senderName = normalizeSenderName(truckForm.sentBy);
+
+    // Auto-remember sender name locally & in Firestore for instant multi-device sync
+    if (senderName) {
+      setSavedTruckSenders((prev) => dedupeSenders([...prev, senderName]));
+      saveTruckSenderToCloud(senderName).catch(() => {});
+    }
 
     updateActiveTransaction((current) => {
       let updatedTrucks: PopcornTruck[];
@@ -680,6 +746,7 @@ export const PopcornManagement: React.FC = () => {
                 plateNumber: truckForm.plateNumber.trim(),
                 tonsCarried: tons,
                 driverName: truckForm.driverName.trim(),
+                sentBy: senderName,
                 destination: dest,
                 dispatchDate: truckForm.dispatchDate,
                 notes: truckNotes,
@@ -692,6 +759,7 @@ export const PopcornManagement: React.FC = () => {
           plateNumber: truckForm.plateNumber.trim(),
           tonsCarried: tons,
           driverName: truckForm.driverName.trim(),
+          sentBy: senderName,
           destination: dest,
           dispatchDate: truckForm.dispatchDate,
           notes: truckNotes,
@@ -704,6 +772,8 @@ export const PopcornManagement: React.FC = () => {
       };
     });
 
+    setIsSenderDropdownOpen(false);
+    setSenderHighlightIndex(-1);
     setIsTruckModalOpen(false);
     playSound('success');
   };
@@ -1707,7 +1777,7 @@ ${
                     type="text"
                     value={truckSearch}
                     onChange={(e) => setTruckSearch(e.target.value)}
-                    placeholder="گەڕان بەپێی تابلۆ، ناوی شۆفێر یان شوێن..."
+                    placeholder="گەڕان بەپێی تابلۆ، شۆفێر، نێرەر یان شوێن..."
                     className="w-full bg-[#050505] border border-white/10 rounded-xl px-4 py-2 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/30 pr-10"
                   />
                   <Search className="w-4 h-4 text-neutral-500 absolute right-3 top-1/2 -translate-y-1/2" />
@@ -1726,6 +1796,7 @@ ${
                       <tr className="bg-[#050505] border-b border-white/[0.08] text-neutral-400">
                         <th className="py-3 px-4 font-semibold whitespace-nowrap">ژمارەی تابلۆی بارهەڵگر</th>
                         <th className="py-3 px-4 font-semibold whitespace-nowrap">ناوی شۆفێر</th>
+                        <th className="py-3 px-4 font-semibold whitespace-nowrap">نێردراوە لەلایەن</th>
                         <th className="py-3 px-4 font-semibold whitespace-nowrap">بڕی بار بە تۆن</th>
                         <th className="py-3 px-4 font-semibold whitespace-nowrap">شوێنی گەیندن / مەبەست</th>
                         <th className="py-3 px-4 font-semibold whitespace-nowrap">بەرواری بارکردن</th>
@@ -1735,7 +1806,7 @@ ${
                     <tbody className="divide-y divide-white/[0.04]">
                       {filteredTrucks.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="py-10 text-center text-neutral-500">
+                          <td colSpan={7} className="py-10 text-center text-neutral-500">
                             هیچ بارهەڵگرێک بۆ ئەم مامەڵەیە تۆمار نەکراوە!
                           </td>
                         </tr>
@@ -1760,6 +1831,17 @@ ${
                                   <User className="w-3.5 h-3.5 text-neutral-400" />
                                   <span>{truck.driverName}</span>
                                 </div>
+                              </td>
+
+                              <td className="py-3 px-4 whitespace-nowrap">
+                                {truck.sentBy ? (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 font-medium text-[11px]">
+                                    <Send className="w-3 h-3 text-emerald-400 shrink-0" />
+                                    <span>{truck.sentBy}</span>
+                                  </span>
+                                ) : (
+                                  <span className="text-neutral-500">—</span>
+                                )}
                               </td>
 
                               <td className="py-3 px-4 font-bold text-white font-numeric text-sm whitespace-nowrap">
@@ -1816,6 +1898,7 @@ ${
                       <tfoot>
                         <tr className="bg-[#050505] font-bold border-t border-white/10 text-neutral-300">
                           <td className="py-3 px-4 text-white">کۆی گشتی ({filteredTrucks.length} بارهەڵگر)</td>
+                          <td className="py-3 px-4 text-neutral-500">—</td>
                           <td className="py-3 px-4 text-neutral-500">—</td>
                           <td className="py-3 px-4 text-white font-numeric text-sm">
                             {formatNumber(filteredTrucks.reduce((acc, t) => acc + (Number(t.tonsCarried) || 0), 0))} تۆن
@@ -2838,15 +2921,152 @@ ${
                   </div>
                 </div>
 
-                {/* Dispatch Date */}
-                <div>
-                  <label className="block text-neutral-300 font-semibold mb-1">بەرواری بارکردن / دەرچوون</label>
-                  <input
-                    type="date"
-                    value={truckForm.dispatchDate}
-                    onChange={(e) => setTruckForm({ ...truckForm, dispatchDate: e.target.value })}
-                    className="w-full bg-[#050505] border border-white/10 rounded-xl px-3 py-2 text-white font-numeric focus:outline-none focus:border-white/30"
-                  />
+                {/* Sent By (Auto-Remembering Combobox) & Dispatch Date */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div ref={senderComboboxRef} className="relative">
+                    <label className="block text-neutral-300 font-semibold mb-1">
+                      نێردراوە لەلایەن
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="text"
+                        autoComplete="off"
+                        placeholder="ناوی نێرەر هەڵبژێرە یان بنووسە..."
+                        value={truckForm.sentBy}
+                        onFocus={() => setIsSenderDropdownOpen(true)}
+                        onClick={() => setIsSenderDropdownOpen(true)}
+                        onChange={(e) => {
+                          setTruckForm({ ...truckForm, sentBy: e.target.value });
+                          setIsSenderDropdownOpen(true);
+                          setSenderHighlightIndex(-1);
+                        }}
+                        onKeyDown={(e) => {
+                          if (!isSenderDropdownOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+                            setIsSenderDropdownOpen(true);
+                            return;
+                          }
+                          if (e.key === 'ArrowDown') {
+                            e.preventDefault();
+                            if (filteredTruckSenders.length > 0) {
+                              setSenderHighlightIndex((prev) =>
+                                prev < filteredTruckSenders.length - 1 ? prev + 1 : 0
+                              );
+                            }
+                          } else if (e.key === 'ArrowUp') {
+                            e.preventDefault();
+                            if (filteredTruckSenders.length > 0) {
+                              setSenderHighlightIndex((prev) =>
+                                prev > 0 ? prev - 1 : filteredTruckSenders.length - 1
+                              );
+                            }
+                          } else if (e.key === 'Enter' && isSenderDropdownOpen && senderHighlightIndex >= 0 && filteredTruckSenders[senderHighlightIndex]) {
+                            e.preventDefault();
+                            setTruckForm({ ...truckForm, sentBy: filteredTruckSenders[senderHighlightIndex] });
+                            setIsSenderDropdownOpen(false);
+                            setSenderHighlightIndex(-1);
+                          } else if (e.key === 'Escape') {
+                            setIsSenderDropdownOpen(false);
+                            setSenderHighlightIndex(-1);
+                          }
+                        }}
+                        className="w-full bg-[#050505] border border-white/10 rounded-xl pr-3 pl-8 py-2 text-white placeholder-neutral-500 focus:outline-none focus:border-emerald-500/50 transition-colors"
+                      />
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        onClick={() => setIsSenderDropdownOpen((prev) => !prev)}
+                        className="absolute left-2 top-1/2 -translate-y-1/2 p-1 text-neutral-400 hover:text-white transition-colors cursor-pointer"
+                        aria-label="کردنەوەی لیستی نێرەرەکان"
+                      >
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                            isSenderDropdownOpen ? 'rotate-180 text-emerald-400' : ''
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Floating Glassmorphic Auto-Remember Suggestion Dropdown */}
+                    <AnimatePresence>
+                      {isSenderDropdownOpen && (
+                        <motion.div
+                          initial={{ opacity: 0, y: -6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -6 }}
+                          transition={{ duration: 0.15 }}
+                          className="sender-combobox-dropdown absolute right-0 left-0 top-full mt-1.5 rounded-xl p-1.5 z-30 max-h-48 overflow-y-auto custom-combobox-scrollbar"
+                        >
+                          {filteredTruckSenders.length > 0 ? (
+                            <div className="space-y-0.5">
+                              {filteredTruckSenders.map((sender, idx) => {
+                                const isSelected =
+                                  normalizeSenderName(truckForm.sentBy).toLowerCase() === sender.toLowerCase();
+                                const isHighlighted = idx === senderHighlightIndex;
+                                return (
+                                  <button
+                                    key={sender}
+                                    type="button"
+                                    onMouseDown={(e) => {
+                                      e.preventDefault();
+                                      setTruckForm({ ...truckForm, sentBy: sender });
+                                      setIsSenderDropdownOpen(false);
+                                      setSenderHighlightIndex(-1);
+                                    }}
+                                    className={`sender-combobox-option w-full text-right px-2.5 py-2 rounded-lg text-xs flex items-center justify-between gap-2 cursor-pointer ${
+                                      isSelected || isHighlighted
+                                        ? 'is-active text-white font-semibold'
+                                        : 'text-neutral-300'
+                                    }`}
+                                  >
+                                    <span className="flex items-center gap-2 min-w-0">
+                                      <Send className="w-3 h-3 text-emerald-400/80 shrink-0" />
+                                      <span className="truncate">{sender}</span>
+                                    </span>
+                                    {isSelected && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : !isNewSenderTyped ? (
+                            <div className="px-2.5 py-2.5 text-[11px] text-neutral-400 text-center">
+                              هیچ نێرەرێک تۆمار نەکراوە — ناوێک بنووسە بۆ پاشەکەوتکردنی خۆکار
+                            </div>
+                          ) : null}
+
+                          {isNewSenderTyped && (
+                            <button
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                setTruckForm({
+                                  ...truckForm,
+                                  sentBy: normalizeSenderName(truckForm.sentBy),
+                                });
+                                setIsSenderDropdownOpen(false);
+                                setSenderHighlightIndex(-1);
+                              }}
+                              className="w-full text-right mt-1 px-2.5 py-2 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-emerald-300 text-[11px] font-medium flex items-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <Plus className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                              <span className="truncate">
+                                زیادکردنی «{normalizeSenderName(truckForm.sentBy)}» (خۆکارانە پاشەکەوت دەبێت)
+                              </span>
+                            </button>
+                          )}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+
+                  <div>
+                    <label className="block text-neutral-300 font-semibold mb-1">بەرواری بارکردن / دەرچوون</label>
+                    <input
+                      type="date"
+                      value={truckForm.dispatchDate}
+                      onChange={(e) => setTruckForm({ ...truckForm, dispatchDate: e.target.value })}
+                      className="w-full bg-[#050505] border border-white/10 rounded-xl px-3 py-2 text-white font-numeric focus:outline-none focus:border-white/30"
+                    />
+                  </div>
                 </div>
 
                 {/* Notes */}
