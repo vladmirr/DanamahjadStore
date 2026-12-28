@@ -5,10 +5,10 @@
  * Reads GEMINI_API_KEY strictly from server-side environment variables.
  */
 
-const PRIMARY_MODELS = [
-  'gemini-4-hydrogen',
-  'gemini-3.5-flash-lite',
-  'gemini-2.5-flash',
+const MODEL_CONFIGS = [
+  { id: 'gemini-4-hydrogen', thinkingLevel: 'low' },
+  { id: 'gemini-3.5-flash-lite', thinkingLevel: null },
+  { id: 'gemini-2.5-flash', thinkingLevel: null },
 ];
 
 export default async function handler(req, res) {
@@ -72,30 +72,37 @@ export default async function handler(req, res) {
       parts: [{ text: message.trim() }],
     });
 
-    const requestBody = JSON.stringify({
-      system_instruction: {
-        parts: [{ text: systemInstructionText }],
-      },
-      contents,
-      generationConfig: {
-        temperature: 0.2,
-        topP: 0.9,
-        maxOutputTokens: 1024,
-      },
-    });
-
     let lastStatus = 502;
     let lastErrorMessage = 'Failed to get response from Gemini API.';
 
-    for (const modelId of PRIMARY_MODELS) {
+    for (const modelCfg of MODEL_CONFIGS) {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        modelId
+        modelCfg.id
       )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+
+      const generationConfig = {
+        temperature: 0.2,
+        topP: 0.9,
+        maxOutputTokens: 1024,
+      };
+
+      // Use thinkingLevel: "low" for gemini-4-hydrogen (never "minimal")
+      if (modelCfg.thinkingLevel) {
+        generationConfig.thinkingConfig = {
+          thinkingLevel: modelCfg.thinkingLevel,
+        };
+      }
 
       const geminiResponse = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: requestBody,
+        body: JSON.stringify({
+          system_instruction: {
+            parts: [{ text: systemInstructionText }],
+          },
+          contents,
+          generationConfig,
+        }),
       });
 
       const data = await geminiResponse.json().catch(() => ({}));
@@ -104,7 +111,8 @@ export default async function handler(req, res) {
         const parts = data?.candidates?.[0]?.content?.parts;
         const reply = Array.isArray(parts)
           ? parts
-              .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+              .filter((p) => !p?.thought && typeof p?.text === 'string')
+              .map((p) => p.text)
               .join('')
               .trim()
           : '';
@@ -116,7 +124,7 @@ export default async function handler(req, res) {
           });
         }
 
-        return res.status(200).json({ reply, model: modelId });
+        return res.status(200).json({ reply, model: modelCfg.id });
       }
 
       lastStatus = geminiResponse.status;
