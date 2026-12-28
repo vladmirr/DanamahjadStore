@@ -511,6 +511,55 @@ export const PopcornManagement: React.FC = () => {
     return !allTruckSenders.some((name) => name.toLowerCase() === cleaned.toLowerCase());
   }, [allTruckSenders, truckForm.sentBy]);
 
+  // Group all trucks in the current deal by sender ("نێردراوە لەلایەن") for live tonnage summary
+  const senderTonnageSummary = useMemo(() => {
+    const groups = new Map<
+      string,
+      { name: string; totalTons: number; truckCount: number; isUnspecified: boolean }
+    >();
+
+    let rawGrandTotal = 0;
+
+    for (const t of trucks) {
+      const tons = Number(t.tonsCarried) || 0;
+      rawGrandTotal += tons;
+
+      const cleaned = normalizeSenderName(t.sentBy || '');
+      const isUnspecified = !cleaned;
+      const displayName = isUnspecified ? 'دیاری نەکراوە' : cleaned;
+      const key = isUnspecified ? '__unspecified__' : cleaned.toLowerCase();
+
+      const existing = groups.get(key);
+      if (existing) {
+        existing.totalTons += tons;
+        existing.truckCount += 1;
+      } else {
+        groups.set(key, {
+          name: displayName,
+          totalTons: tons,
+          truckCount: 1,
+          isUnspecified,
+        });
+      }
+    }
+
+    const items = Array.from(groups.values())
+      .map((entry) => ({
+        ...entry,
+        totalTons: parseFloat(entry.totalTons.toFixed(2)),
+      }))
+      .sort((a, b) => {
+        if (a.isUnspecified !== b.isUnspecified) return a.isUnspecified ? 1 : -1;
+        return b.totalTons - a.totalTons;
+      });
+
+    return {
+      items,
+      grandTotalTons: parseFloat(rawGrandTotal.toFixed(2)),
+      grandTotalTrucks: trucks.length,
+    };
+  }, [trucks]);
+
   // ----------------------------------------------------
   // FILTERED TRUCKS & EXPENSES
   // ----------------------------------------------------
@@ -1912,6 +1961,89 @@ ${
                   </table>
                 </div>
               </div>
+
+              {/* Sender Tonnage Summary (کۆی تۆنی نێردراو بەپێی نێرەر) */}
+              {trucks.length > 0 && (
+                <div className="sender-tonnage-summary p-3.5 sm:p-4 rounded-xl space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-white/[0.07]">
+                    <div className="flex items-center gap-2">
+                      <div className="p-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 shrink-0">
+                        <Send className="w-3.5 h-3.5" />
+                      </div>
+                      <div>
+                        <h4 className="text-xs sm:text-sm font-bold text-white">
+                          کۆی تۆنی نێردراو بەپێی نێرەر
+                        </h4>
+                        <p className="text-[10px] text-slate-400">
+                          دابەشبوونی کۆی بڕی بار لە نێوان نێرەرەکاندا بۆ ئەم مامەڵەیە
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs font-numeric">
+                      <span className="text-slate-300 font-medium">کۆی گشتی:</span>
+                      <span className="font-extrabold text-amber-400">
+                        {formatNumber(senderTonnageSummary.grandTotalTons)} تۆن
+                      </span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-white/[0.06] text-slate-300 border border-white/10">
+                        {senderTonnageSummary.grandTotalTrucks} بارهەڵگر
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {senderTonnageSummary.items.map((item) => {
+                      const isActiveFilter =
+                        !item.isUnspecified &&
+                        truckSearch.trim().toLowerCase() === item.name.toLowerCase();
+
+                      return (
+                        <button
+                          key={item.isUnspecified ? '__unspecified__' : item.name}
+                          type="button"
+                          onClick={() => {
+                            if (item.isUnspecified) return;
+                            setTruckSearch(isActiveFilter ? '' : item.name);
+                          }}
+                          title={
+                            item.isUnspecified
+                              ? 'بارهەڵگرەکانی بێ ناوی نێرەر'
+                              : isActiveFilter
+                              ? 'لابردنی فلتەری نێرەر'
+                              : `فلتەرکردنی بارهەڵگرەکانی ${item.name}`
+                          }
+                          className={`sender-tonnage-pill flex items-center justify-between gap-3 px-3 py-2 rounded-xl text-xs transition-all ${
+                            item.isUnspecified
+                              ? 'opacity-80 cursor-default'
+                              : 'cursor-pointer'
+                          } ${isActiveFilter ? 'is-active' : ''}`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`font-bold truncate ${
+                                item.isUnspecified ? 'text-slate-400' : 'text-white'
+                              }`}
+                            >
+                              {item.name}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium font-numeric bg-white/[0.06] text-slate-300 border border-white/10 shrink-0">
+                              {item.truckCount} بارهەڵگر
+                            </span>
+                          </div>
+
+                          <span
+                            className={`font-extrabold font-numeric whitespace-nowrap ${
+                              item.isUnspecified ? 'text-amber-300' : 'text-emerald-400'
+                            }`}
+                          >
+                            {formatNumber(item.totalTons)} تۆن
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </motion.div>
           )}
         </AnimatePresence>

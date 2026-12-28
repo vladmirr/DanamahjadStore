@@ -833,4 +833,32 @@ button {
   color: #ffffff;
 }
 
+/* ==========================================================================
+   Sender Tonnage Summary Bar (کۆی تۆنی نێردراو بەپێی نێرەر)
+   ========================================================================== */
+.sender-tonnage-summary {
+  background: rgba(15, 23, 42, 0.85);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 12px;
+  box-shadow: 0 12px 30px -10px rgba(0, 0, 0, 0.55);
+}
+
+.sender-tonnage-pill {
+  background: rgba(5, 8, 16, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.sender-tonnage-pill:hover {
+  border-color: rgba(16, 185, 129, 0.4);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.sender-tonnage-pill.is-active {
+  border-color: rgba(16, 185, 129, 0.65);
+  background: rgba(16, 185, 129, 0.15);
+  box-shadow: 0 0 16px rgba(16, 185, 129, 0.18);
+}
+
 
