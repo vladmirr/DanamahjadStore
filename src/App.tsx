@@ -15,6 +15,7 @@ import { PopcornManagement } from './components/popcorn/PopcornManagement';
 import { InvoiceModal } from './components/modals/InvoiceModal';
 import { StatementModal } from './components/modals/StatementModal';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
+import { AIChatWidget } from './components/ai/AIChatWidget';
 
 const MainLayout: React.FC = () => {
   const { adminUser, activeTab, setIsSidebarOpen } = useApp();
@@ -98,6 +99,11 @@ const MainLayout: React.FC = () => {
       <InvoiceModal />
       <ErrorBoundary fallbackTitle="هەڵەیەک لە کردنەوەی کەشف حساب ڕوویدا">
         <StatementModal />
+      </ErrorBoundary>
+
+      {/* Floating AI Financial Assistant Widget */}
+      <ErrorBoundary fallbackTitle="هەڵەیەک لە یاریدەدەری زیرەک ڕوویدا">
+        <AIChatWidget />
       </ErrorBoundary>
     </div>
   );
